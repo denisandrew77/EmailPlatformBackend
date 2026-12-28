@@ -1,0 +1,149 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { once } from "node:events";
+import express from "express";
+import jwt from "jsonwebtoken";
+import { publicOfferSchema } from "../offers/validation.js";
+import { createPublicOffersRouter } from "../endpoints/offers.js";
+
+process.env.SUPABASE_URL = "https://offers-auth.example.test";
+process.env.SUPABASE_SERVICE_ROLE_KEY = "test-key";
+process.env.ACCESS_TOKEN_SECRET = "offers-test-only-secret";
+const { dbRouter } = await import("../endpoints/dbService.js");
+const { supabase } = await import("../SupabaseClient/supabaseClient.js");
+
+const valid = {
+    quotationId: 10092, emailAddress: " Carrier@Example.com ", vehicleType: "Caddy",
+    country: "fr", postalCode: "01", timeToLoading: "1.50", transitTime: 8, price: "1250.25",
+    observations: "Available today", submissionId: "00000000-0000-4000-8000-000000000001",
+};
+
+async function setup(t) {
+    const calls = [];
+    const state = { rpcError: null, databaseError: null };
+    t.mock.method(supabase, "rpc", async (name, args) => {
+        calls.push({ name, args });
+        return { data: args.p_submission_id, error: state.rpcError };
+    });
+    t.mock.method(supabase, "from", table => {
+        const query = { table, filter: {} };
+        calls.push(query);
+        const builder = {
+            select() { return this; },
+            eq(key, value) { query.filter[key] = value; return this; },
+            update(value) { query.update = value; return this; },
+            order() { return this; },
+            async range(start, end) {
+                query.range = [start, end];
+                return { data: [{ id: valid.submissionId, identityVerified: false }], count: 51, error: state.databaseError };
+            },
+            async maybeSingle() {
+                if (table === "Users") return { data: { id: query.filter.id, adminRole: query.filter.id === 1 }, error: null };
+                return { data: { id: query.filter.id, offersStatus: "open", offersCloseAt: "2099-01-01T00:00:00Z", ...query.update }, error: state.databaseError };
+            },
+        };
+        return builder;
+    });
+    const app = express();
+    app.use(createPublicOffersRouter({ database: supabase, logger: { error() {} } }));
+    app.use(express.json());
+    app.use(dbRouter);
+    const server = app.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const auth = id => ({ Authorization: `Bearer ${jwt.sign({ id, userType: "internal" }, process.env.ACCESS_TOKEN_SECRET)}` });
+    const post = (body = valid, headers = {}) => fetch(`${base}/api/v1/public/offers`, {
+        method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body),
+    });
+    return { calls, state, base, post, auth };
+}
+
+test("public form normalizes input, defaults EUR, and returns only a receipt without login", async t => {
+    const { post, calls } = await setup(t);
+    const response = await post();
+    assert.equal(response.status, 201);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.deepEqual(await response.json(), { submitted: true });
+    assert.deepEqual(calls, [{ name: "submit_public_offer", args: {
+        p_quotation_id: 10092, p_email_address: "carrier@example.com", p_vehicle_type: "Caddy",
+        p_country: "FR", p_postal_code: "01", p_time_to_loading: 1.5, p_transit_time: 8,
+        p_price: 1250.25, p_currency: "EUR", p_observations: "Available today", p_submission_id: valid.submissionId,
+    } }]);
+});
+
+test("rejects malformed, oversized, and privileged fields before database access", async t => {
+    const { post, calls } = await setup(t);
+    for (const body of [
+        { ...valid, companyId: 1 }, { ...valid, identityVerified: true }, { ...valid, htgApp: true },
+        { ...valid, postalCode: "1" }, { ...valid, timeToLoading: -1 }, { ...valid, price: 0 },
+        { ...valid, transitTime: 1.234 }, { ...valid, emailAddress: "not-an-email" },
+        { ...valid, vehicleType: "anything" }, { ...valid, country: "ZZ" },
+    ]) assert.equal((await post(body)).status, 400);
+    assert.deepEqual(calls, []);
+});
+
+test("validates currency, amounts, observation length, and submission IDs", () => {
+    for (const changes of [
+        { currency: "ABC" }, { timeToLoading: "" }, { timeToLoading: null },
+        { price: "1e3" }, { price: "12.345" }, { price: 1e10 }, { price: Infinity },
+        { quotationId: "10092" }, { submissionId: "not-a-uuid" }, { observations: "x".repeat(4001) },
+    ]) assert.equal(publicOfferSchema.safeParse({ ...valid, ...changes }).success, false);
+    assert.equal(publicOfferSchema.safeParse({ ...valid, currency: "gbp", price: 0.01 }).data.currency, "GBP");
+});
+
+test("handles unavailable and closed quotations and unknown emails without leaking database errors", async t => {
+    const { post, state } = await setup(t);
+    for (const [code, status] of [["PT404", 404], ["PT410", 410], ["PT400", 400], ["PT409", 409], ["08006", 500]]) {
+        state.rpcError = { code, message: "PRIVATE DATABASE DETAILS" };
+        const response = await post();
+        assert.equal(response.status, status);
+        assert(!JSON.stringify(await response.json()).includes("PRIVATE"));
+    }
+});
+
+test("limits public requests, including invalid submissions", async t => {
+    const { post, calls } = await setup(t);
+    for (let i = 0; i < 10; i++) assert.equal((await post({})).status, 400);
+    const limited = await post();
+    assert.equal(limited.status, 429);
+    assert(limited.headers.has("retry-after"));
+    assert.deepEqual(calls, []);
+});
+
+test("public route enforces JSON parsing and the 16 KB limit", async t => {
+    const { base, post, calls } = await setup(t);
+    const malformed = await fetch(`${base}/api/v1/public/offers`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{" });
+    assert.equal(malformed.status, 400);
+    assert.equal((await post({ ...valid, observations: "x".repeat(17000) })).status, 413);
+    assert.deepEqual(calls, []);
+});
+
+test("offer listing rejects anonymous and external users and permits internal employees", async t => {
+    const { base, auth, calls } = await setup(t);
+    const url = `${base}/api/v1/internal/quotations/10092/offers?offset=50`;
+    assert.equal((await fetch(url)).status, 401);
+    const external = jwt.sign({ id: 2, userType: "external" }, process.env.ACCESS_TOKEN_SECRET);
+    assert.equal((await fetch(url, { headers: { Authorization: `Bearer ${external}` } })).status, 401);
+    assert(!calls.some(call => call.table === "Offers"));
+    const response = await fetch(url, { headers: auth(2) });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.total, 51);
+    assert.equal(body.hasMore, false);
+    assert.deepEqual(calls.find(call => call.table === "Offers").filter, { quotationId: 10092 });
+    assert.deepEqual(calls.find(call => call.table === "Offers").range, [50, 99]);
+});
+
+test("only administrators can close offers or change deadlines", async t => {
+    const { base, auth, calls } = await setup(t);
+    const url = `${base}/api/v1/internal/quotations/10092/offers-settings`;
+    const patch = (body, headers = {}) => fetch(url, { method: "PATCH", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
+    assert.equal((await patch({ offersStatus: "closed" })).status, 401);
+    assert.equal((await patch({ offersStatus: "closed" }, auth(2))).status, 403);
+    assert.equal((await patch({ offersCloseAt: "2020-01-01T00:00:00Z" }, auth(1))).status, 400);
+    const response = await patch({ offersStatus: "closed" }, auth(1));
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).offersStatus, "closed");
+    assert.deepEqual(calls.filter(call => call.update).map(call => call.update), [{ offersStatus: "closed" }]);
+});

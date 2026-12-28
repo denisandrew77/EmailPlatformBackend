@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { readFile } from "node:fs/promises";
+
+const run = promisify(execFile);
+const testUrl = process.env.OFFERS_TEST_DATABASE_URL;
+
+test("public offers migration, grants, expiry, matching, and concurrent retries on PostgreSQL", { skip: !testUrl }, async () => {
+    const url = new URL(testUrl);
+    assert(["127.0.0.1", "localhost", "[::1]"].includes(url.hostname));
+    assert.equal(url.pathname, "/offers_test", "Only a disposable local offers_test database may be reset");
+    const sql = async statement => (await run("psql", [testUrl, "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-c", statement])).stdout.trim();
+    await sql(`
+        do $$ begin
+            if not exists (select from pg_roles where rolname = 'anon') then create role anon nologin; end if;
+            if not exists (select from pg_roles where rolname = 'authenticated') then create role authenticated nologin; end if;
+            if not exists (select from pg_roles where rolname = 'service_role') then create role service_role nologin bypassrls; end if;
+        end $$;
+        drop schema public cascade;
+        create schema public;
+        grant usage on schema public to anon, authenticated, service_role;
+        create table public."Quotations" (id integer primary key);
+        create table public."Companies" (id integer primary key, "emailAddress" text);
+        grant select, update on public."Quotations" to service_role;
+        grant select on public."Companies" to service_role;
+        insert into public."Quotations" values (1);
+        insert into public."Companies" values (42, 'Carrier@Example.com'), (43, 'other@example.com');
+    `);
+    await sql(await readFile(new URL("../migrations/026_public_quotation_offers.sql", import.meta.url), "utf8"));
+    assert.equal(await sql(`select "offersCloseAt" <= clock_timestamp() from "Quotations" where id = 1`), "t");
+    await sql(`insert into "Quotations" (id) values (2)`);
+    assert.equal(await sql(`select
+        ("offersCloseAt" at time zone 'Europe/Bucharest')::time = time '00:00'
+        and ("offersCloseAt" at time zone 'Europe/Bucharest')::date
+            = (current_timestamp at time zone 'Europe/Bucharest')::date + 1
+        from "Quotations" where id = 2`), "t");
+
+    const offer = (id = "00000000-0000-4000-8000-000000000001", quote = 2, email = " carrier@example.com ", price = "1250.25") =>
+        `set role service_role; select submit_public_offer(${quote}, '${email}', 'Caddy', 'FR', '01', 1.5, 8, ${price}, 'EUR', 'Available', '${id}'::uuid)`;
+    const id = "00000000-0000-4000-8000-000000000001";
+    // Two transactions racing with the same submission ID still create one offer.
+    assert.deepEqual(await Promise.all([sql(offer()), sql(offer())]), [id, id]);
+    assert.equal(await sql(`select count(*) from "Offers"`), "1");
+    assert.deepEqual(JSON.parse(await sql(`select json_build_object('companyId', "companyId", 'email', "emailAddress", 'postalCode', "postalCode", 'verified', "identityVerified") from "Offers"`)), {
+        companyId: 42, email: "carrier@example.com", postalCode: "01", verified: false,
+    });
+    await assert.rejects(sql(offer(id, 2, "carrier@example.com", "999")), /Submission ID already used/);
+    assert.equal(await sql(`select price from "Offers" where id = '${id}'`), "1250.25");
+    await assert.rejects(sql(offer("00000000-0000-4000-8000-000000000002", 999)), /Quotation is unavailable/);
+    await assert.rejects(sql(offer("00000000-0000-4000-8000-000000000002", 1)), /no longer accepting offers/);
+    await assert.rejects(sql(offer("00000000-0000-4000-8000-000000000002", 2, "%@example.com")), /Unable to submit/);
+    await assert.rejects(sql(offer("00000000-0000-4000-8000-000000000002", 2, "unknown@example.com")), /Unable to submit/);
+    await assert.rejects(sql(offer("00000000-0000-4000-8000-000000000002", 2, "carrier@example.com", "1.234")), /Invalid offer/);
+    await sql(`update "Quotations" set "offersStatus" = 'closed' where id = 2`);
+    await assert.rejects(sql(offer("00000000-0000-4000-8000-000000000002")), /no longer accepting offers/);
+    assert.equal(await sql(`select count(*) from "Offers"`), "1");
+    for (const role of ["anon", "authenticated"]) {
+        await assert.rejects(sql(`set role ${role}; select * from "Offers"`), /permission denied/);
+        await assert.rejects(sql(offer().replace("set role service_role", `set role ${role}`)), /permission denied/);
+    }
+    await assert.rejects(sql(`set role service_role; update "Offers" set "identityVerified" = true`), /permission denied/);
+    await sql(`delete from "Companies" where id = 42`);
+    assert.equal(await sql(`select "companyId" is null and "emailAddress" = 'carrier@example.com' from "Offers"`), "t");
+    await assert.rejects(sql(`delete from "Quotations" where id = 2`), /foreign key constraint/);
+});

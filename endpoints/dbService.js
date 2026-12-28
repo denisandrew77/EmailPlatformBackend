@@ -6,6 +6,7 @@ import { sendEmail } from "../services/emailSenderService.js";
 import { hashPassword, isPasswordHash, verifyPassword } from "../services/passwordService.js";
 import { quotationScheduleError } from "../services/quotationSchedule.js";
 import { getEmailAllowance, validateAllowance } from "../services/emailAllowanceService.js";
+import { createInternalOffersRouter } from "./offers.js";
 import {
     buildUncategorizedCompanyEmailJobs,
     normalizeUncategorizedCompanyMessage,
@@ -171,6 +172,12 @@ export const requireAdmin = async (req, res) => {
     req.user = user;
     return true;
 };
+
+dbRouter.use(createInternalOffersRouter({
+    database: supabase,
+    requireInternalUser: requireAuthenticatedUser,
+    requireAdmin,
+}));
 
 const quotationCategoriesToTypeList = (quotation) => {
     const categories = [];
