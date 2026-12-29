@@ -1031,6 +1031,7 @@ dbRouter.post("/queueCompanyEmailCampaign", async (req, res) => {
     let query = supabase
         .from("Companies")
         .select("id, name, emailAddress, threeTonnCategory, sevenTonnCategory, caddyCategory, unsubscribed")
+        .eq("is_test", true)
         .or("unsubscribed.is.false,unsubscribed.is.null");
 
     if (companyIds.length) {
@@ -1094,6 +1095,7 @@ dbRouter.post("/queueUncategorizedCompanyEmail", async (req, res) => {
     const { data: companies, error } = await supabase
         .from("Companies")
         .select("id, name, emailAddress, threeTonnCategory, sevenTonnCategory, caddyCategory, unsubscribed")
+        .eq("is_test", true)
         .or("unsubscribed.is.false,unsubscribed.is.null");
 
     if (error) {

@@ -77,6 +77,7 @@ for (const category of ["threeTonnCategory", "sevenTonnCategory", "caddyCategory
         assert.equal(response.code, 200);
         assert.equal(response.body.count, 1);
         assert.equal(queries[0].get(category), "eq.true");
+        assert.equal(queries[0].get("is_test"), "eq.true");
         assert.deepEqual(queries[0].getAll("or"), ["(unsubscribed.is.false,unsubscribed.is.null)"]);
         assert.deepEqual(jobs.map((job) => job.to), [company.emailAddress]);
         assert.equal(jobs[0].template, "quotationRequest");
@@ -92,6 +93,7 @@ test("multiple categories remain required alongside subscription and explicit ID
     });
     assert.equal(response.code, 200);
     assert.equal(queries[0].get("id"), "in.(1,2)");
+    assert.equal(queries[0].get("is_test"), "eq.true");
     assert.deepEqual(queries[0].getAll("or"), [
         "(unsubscribed.is.false,unsubscribed.is.null)",
         "(threeTonnCategory.eq.true,caddyCategory.eq.true)",
