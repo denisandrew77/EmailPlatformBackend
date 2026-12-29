@@ -59,21 +59,7 @@ const getObservations = (data) => {
   return String(data.observations ?? data.observation ?? data.remarks ?? "").trim();
 };
 
-const buildOfferUrl = (data) => {
-  const quote = String(data.loadOrder ?? "");
-  const email = String(data.recipientEmail ?? "").trim();
-  if (!/^[1-9]\d*$/.test(quote) || Number(quote) > 2147483647 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return "";
-
-  const url = new URL(process.env.OFFER_FORM_URL || "https://quote.byexpressautomation.com");
-  if (url.protocol !== "https:" || url.username || url.password) {
-    throw new Error("OFFER_FORM_URL must be an HTTPS URL without credentials");
-  }
-  url.searchParams.set("quote", quote);
-  url.searchParams.set("email", email);
-  return url.toString();
-};
-
-const buildText = (data, offerUrl) => {
+const buildText = (data) => {
   const observations = getObservations(data);
   const lines = [
     "Hello,",
@@ -93,7 +79,6 @@ const buildText = (data, offerUrl) => {
   if (observations) {
     lines.push("", "Observations:", observations);
   }
-  if (offerUrl) lines.push("", `Make an offer: ${offerUrl}`);
 
   const textLines = [
     ...lines,
@@ -114,18 +99,10 @@ const buildText = (data, offerUrl) => {
   return textLines.join("\n");
 };
 
-const buildOfferButton = (offerUrl) => `
-  <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="border-collapse:separate;">
-    <tr><td align="center" bgcolor="#c7e8ff" style="background:#c7e8ff; border-radius:12px; mso-padding-alt:12px 20px;">
-      <a href="${escapeHtml(offerUrl)}" style="display:inline-block; padding:12px 20px; border-radius:12px; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif; font-size:15px; line-height:20px; font-weight:500; color:#12365b; text-decoration:none; text-align:center; white-space:nowrap;">Make an offer<span aria-hidden="true" style="display:inline-block; margin-left:12px; font-size:18px; line-height:20px; vertical-align:middle;">&#8599;</span></a>
-    </td></tr>
-  </table>`;
-
 export const buildQuotationRequestEmail = (data) => {
   const logoUrl = process.env.BYEXPRESS_LOGO_URL;
-  const offerUrl = buildOfferUrl(data);
   const subject = data.subject ?? buildSubject(data);
-  const text = buildText(data, offerUrl);
+  const text = buildText(data);
   const observations = getObservations(data);
 
   const html = `
@@ -133,12 +110,6 @@ export const buildQuotationRequestEmail = (data) => {
 <html>
   <head>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <style>
-      @media only screen and (max-width:600px) {
-        .intro-copy, .intro-action { display:block !important; width:100% !important; }
-        .intro-action { padding:16px 0 0 !important; text-align:left !important; }
-      }
-    </style>
   </head>
   <body style="margin:0; padding:0; background:#f4f7fb; font-family: Arial, Helvetica, sans-serif; color:#172033;">
     <div style="display:none; max-height:0; overflow:hidden;">${escapeHtml(subject)}</div>
@@ -155,17 +126,8 @@ export const buildQuotationRequestEmail = (data) => {
         </div>
 
         <div style="padding:28px;">
-          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%; border-collapse:collapse; margin:0 0 24px;">
-            <tr>
-              <td class="intro-copy" style="vertical-align:middle;">
-                <p style="font-size:16px; line-height:1.5; margin:0 0 16px;">Hello,</p>
-                <p style="font-size:16px; line-height:1.5; margin:0;">Can i have your best price and service option for the transport below?</p>
-              </td>
-              ${offerUrl ? `<td class="intro-action" align="right" style="width:180px; padding-left:24px; vertical-align:middle;">
-                ${buildOfferButton(offerUrl)}
-              </td>` : ""}
-            </tr>
-          </table>
+          <p style="font-size:16px; line-height:1.5; margin:0 0 16px;">Hello,</p>
+          <p style="font-size:16px; line-height:1.5; margin:0 0 24px;">Can i have your best price and service option for the transport below?</p>
 
           <div style="border:1px solid #e2e8f0; border-radius:10px; background:#f8fafc; padding:18px 20px; margin:0 0 22px;">
             <div style="font-size:16px; line-height:1.4; font-weight:700; color:#64748b; text-transform:uppercase;">

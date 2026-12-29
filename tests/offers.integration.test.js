@@ -61,7 +61,19 @@ test("public offers migration, grants, expiry, matching, and concurrent retries 
         await assert.rejects(sql(offer().replace("set role service_role", `set role ${role}`)), /permission denied/);
     }
     await assert.rejects(sql(`set role service_role; update "Offers" set "identityVerified" = true`), /permission denied/);
+    // Distinct submissions may create multiple offers; retrying the same UUID stays idempotent.
+    await sql(`update "Quotations" set "offersStatus" = 'open' where id = 2`);
+    const secondId = "00000000-0000-4000-8000-000000000003";
+    assert.equal(await sql(offer(secondId, 2, "carrier@example.com", "1500")), secondId);
+    assert.equal(await sql(offer(secondId, 2, "carrier@example.com", "1500")), secondId);
+    assert.equal(await sql(`select count(*) from "Offers" where "quotationId" = 2`), "2");
+    await sql(`insert into "Quotations" (id) values (3)`);
+    await Promise.all([
+        sql(offer("00000000-0000-4000-8000-000000000004", 3)),
+        sql(offer("00000000-0000-4000-8000-000000000005", 3)),
+    ]);
+    assert.equal(await sql(`select count(*) from "Offers" where "quotationId" = 3`), "2");
     await sql(`delete from "Companies" where id = 42`);
-    assert.equal(await sql(`select "companyId" is null and "emailAddress" = 'carrier@example.com' from "Offers"`), "t");
+    assert.equal(await sql(`select "companyId" is null and "emailAddress" = 'carrier@example.com' from "Offers" where id = '${id}'`), "t");
     await assert.rejects(sql(`delete from "Quotations" where id = 2`), /foreign key constraint/);
 });
