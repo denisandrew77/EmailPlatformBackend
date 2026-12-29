@@ -64,7 +64,7 @@ const buildOfferUrl = (data) => {
   const email = String(data.recipientEmail ?? "").trim();
   if (!/^[1-9]\d*$/.test(quote) || Number(quote) > 2147483647 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return "";
 
-  const url = new URL(process.env.OFFER_FORM_URL || "https://offer.byexpressautomation.com");
+  const url = new URL(process.env.OFFER_FORM_URL || "https://quote.byexpressautomation.com");
   if (url.protocol !== "https:" || url.username || url.password) {
     throw new Error("OFFER_FORM_URL must be an HTTPS URL without credentials");
   }
