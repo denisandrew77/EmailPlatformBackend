@@ -1,6 +1,8 @@
 # Public quotation offers
 
-Apply `migrations/026_public_quotation_offers.sql` in the Supabase SQL editor before deploying the backend. The migration adds `Offers`, quotation offer settings, and a transactional service-role-only submission function. It does not create an offer frontend or change outgoing emails.
+Apply `migrations/026_public_quotation_offers.sql` in the Supabase SQL editor before deploying the backend. The migration adds `Offers`, quotation offer settings, and a transactional service-role-only submission function.
+
+Quotation request emails include a light blue “Make an offer” button in the navy header, plus a link in the plain-text alternative. The renderer uses the job's actual recipient and numeric load order to build `?quote=...&email=...` with URL encoding. Jobs without a valid quotation/individual recipient omit the button. The form origin defaults to `https://offer.byexpressautomation.com`; set `OFFER_FORM_URL` on the email worker to change the destination (HTTPS required), then restart/redeploy the worker. Deploy the form and apply the migration before using the links. The email in the URL is unverified contact information, not authentication.
 
 Existing quotations start expired when the migration runs. Newly inserted quotations default to accepting offers until the next midnight in **Europe/Bucharest**, stored as a timezone-aware timestamp. Use the administrator endpoint below to reopen an existing quotation with a future deadline or to close a quotation early. A deadline alone does not reopen a manually closed quotation; set its status to `open` too.
 

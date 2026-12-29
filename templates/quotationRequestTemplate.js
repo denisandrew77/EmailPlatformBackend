@@ -59,7 +59,21 @@ const getObservations = (data) => {
   return String(data.observations ?? data.observation ?? data.remarks ?? "").trim();
 };
 
-const buildText = (data) => {
+const buildOfferUrl = (data) => {
+  const quote = String(data.loadOrder ?? "");
+  const email = String(data.recipientEmail ?? "").trim();
+  if (!/^[1-9]\d*$/.test(quote) || Number(quote) > 2147483647 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return "";
+
+  const url = new URL(process.env.OFFER_FORM_URL || "https://offer.byexpressautomation.com");
+  if (url.protocol !== "https:" || url.username || url.password) {
+    throw new Error("OFFER_FORM_URL must be an HTTPS URL without credentials");
+  }
+  url.searchParams.set("quote", quote);
+  url.searchParams.set("email", email);
+  return url.toString();
+};
+
+const buildText = (data, offerUrl) => {
   const observations = getObservations(data);
   const lines = [
     "Hello,",
@@ -79,6 +93,7 @@ const buildText = (data) => {
   if (observations) {
     lines.push("", "Observations:", observations);
   }
+  if (offerUrl) lines.push("", `Make an offer: ${offerUrl}`);
 
   const textLines = [
     ...lines,
@@ -101,8 +116,9 @@ const buildText = (data) => {
 
 export const buildQuotationRequestEmail = (data) => {
   const logoUrl = process.env.BYEXPRESS_LOGO_URL;
+  const offerUrl = buildOfferUrl(data);
   const subject = data.subject ?? buildSubject(data);
-  const text = buildText(data);
+  const text = buildText(data, offerUrl);
   const observations = getObservations(data);
 
   const html = `
@@ -113,7 +129,20 @@ export const buildQuotationRequestEmail = (data) => {
     <div style="max-width:1120px; margin:0 auto; padding:28px 16px;">
       <div style="background:#ffffff; border:1px solid #d8e3ef; border-radius:12px; overflow:hidden;">
         <div style="background:#0b2a5b; padding:22px 28px;">
-          ${logoUrl ? `<img src="${escapeHtml(logoUrl)}" alt="ByExpress" style="display:block; max-width:210px; height:auto;" />` : `<div style="font-size:30px; font-weight:700;"><span style="color:#f05a3f;">By</span><span style="color:#ffffff;">Express</span></div>`}
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%; border-collapse:collapse;">
+            <tr>
+              <td style="vertical-align:middle; ${offerUrl ? "width:55%; padding-right:16px;" : ""}">
+                ${logoUrl ? `<img src="${escapeHtml(logoUrl)}" alt="ByExpress" width="210" style="display:block; width:210px; max-width:100%; height:auto;" />` : `<div style="font-size:26px; font-weight:700;"><span style="color:#f05a3f;">By</span><span style="color:#ffffff;">Express</span></div>`}
+              </td>
+              ${offerUrl ? `<td align="right" style="vertical-align:middle;">
+                <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="border-collapse:separate;">
+                  <tr><td align="center" bgcolor="#c7e8ff" style="background:#c7e8ff; border-radius:12px; mso-padding-alt:12px 20px;">
+                    <a href="${escapeHtml(offerUrl)}" style="display:inline-block; padding:12px 20px; border-radius:12px; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif; font-size:15px; line-height:20px; font-weight:500; color:#12365b; text-decoration:none; text-align:center; white-space:nowrap;">Make an offer<span aria-hidden="true" style="display:inline-block; margin-left:12px; font-size:18px; line-height:20px; vertical-align:middle;">&#8599;</span></a>
+                  </td></tr>
+                </table>
+              </td>` : ""}
+            </tr>
+          </table>
         </div>
 
         <div style="padding:28px;">

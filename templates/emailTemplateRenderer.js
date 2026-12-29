@@ -7,7 +7,10 @@ export const renderEmailTemplate = (job) => {
     }
 
     if (job.template === "quotationRequest") {
-        const rendered = buildQuotationRequestEmail(job.templateData ?? {});
+        const rendered = buildQuotationRequestEmail({
+            ...job.templateData,
+            recipientEmail: typeof job.to === "string" ? job.to : undefined,
+        });
         return {
             ...job,
             subject: job.subject ?? rendered.subject,

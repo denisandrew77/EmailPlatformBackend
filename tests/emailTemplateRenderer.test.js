@@ -2,6 +2,46 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { renderEmailTemplate } from "../templates/emailTemplateRenderer.js";
 
+test("quotation offer buttons link each actual recipient to the correct quotation", () => {
+    const previousUrl = process.env.OFFER_FORM_URL;
+    process.env.OFFER_FORM_URL = "https://offers.example.com/submit";
+    try {
+        for (const to of ["carrier+dispatch@example.com", "second@example.com"]) {
+            const rendered = renderEmailTemplate({
+                to,
+                template: "quotationRequest",
+                templateData: { loadOrder: 10092, recipientEmail: "wrong@example.com", goods: [] },
+            });
+            const href = rendered.html.match(/<a href="([^"]+)"[^>]*>Make an offer<span/)?.[1];
+            assert.ok(href);
+            const url = new URL(href.replaceAll("&amp;", "&"));
+            assert.equal(url.origin, "https://offers.example.com");
+            assert.equal(url.pathname, "/submit");
+            assert.equal(url.searchParams.get("quote"), "10092");
+            assert.equal(url.searchParams.get("email"), to);
+            assert.ok(rendered.text.includes(`Make an offer: ${url}`));
+            assert.match(rendered.html, /bgcolor="#c7e8ff"/);
+            assert.ok(rendered.html.indexOf(">Make an offer<span") < rendered.html.indexOf("Hello,"));
+        }
+    } finally {
+        if (previousUrl === undefined) delete process.env.OFFER_FORM_URL;
+        else process.env.OFFER_FORM_URL = previousUrl;
+    }
+});
+
+test("quotation requests omit the offer action without a valid quote and individual recipient", () => {
+    for (const job of [
+        { to: "carrier@example.com", templateData: { loadOrder: "Q-100" } },
+        { to: "carrier@example.com", templateData: { loadOrder: 2147483648 } },
+        { to: ["first@example.com", "second@example.com"], templateData: { loadOrder: 10092 } },
+        { to: "invalid", templateData: { loadOrder: 10092 } },
+    ]) {
+        const rendered = renderEmailTemplate({ ...job, template: "quotationRequest" });
+        assert.doesNotMatch(rendered.html, /Make an offer/);
+        assert.doesNotMatch(rendered.text, /Make an offer/);
+    }
+});
+
 test("plain messages use the quotation email shell and escape custom content", () => {
     const rendered = renderEmailTemplate({
         to: "carrier@example.com",
