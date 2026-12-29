@@ -14,6 +14,11 @@ test("quotation offer buttons link each actual recipient to the correct quotatio
             });
             const href = rendered.html.match(/<a href="([^"]+)"[^>]*>Make an offer<span/)?.[1];
             assert.ok(href);
+            const actions = [...rendered.html.matchAll(/<a href="([^"]+)"[^>]*>Make an offer<span/g)];
+            assert.equal(actions.length, 1);
+            assert.ok(actions.every((action) => action[1] === href));
+            assert.ok(actions[0].index > rendered.html.indexOf("Hello,"));
+            assert.ok(actions[0].index < rendered.html.indexOf("Load order:"));
             const url = new URL(href.replaceAll("&amp;", "&"));
             assert.equal(url.origin, "https://offers.example.com");
             assert.equal(url.pathname, "/submit");
@@ -21,7 +26,6 @@ test("quotation offer buttons link each actual recipient to the correct quotatio
             assert.equal(url.searchParams.get("email"), to);
             assert.ok(rendered.text.includes(`Make an offer: ${url}`));
             assert.match(rendered.html, /bgcolor="#c7e8ff"/);
-            assert.ok(rendered.html.indexOf(">Make an offer<span") < rendered.html.indexOf("Hello,"));
         }
     } finally {
         if (previousUrl === undefined) delete process.env.OFFER_FORM_URL;
