@@ -26,6 +26,7 @@ export const publicOfferSchema = z.object({
 }).strict();
 
 export const offerLinkSchema = z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{32}$/) }).strict();
+export const offerHistorySchema = offerLinkSchema.extend({ offset: z.number().int().min(0).max(1000000).default(0) });
 export const issueOfferLinkSchema = z.object({ companyId: z.number().int().positive().max(2147483647) }).strict();
 
 export const offerSettingsSchema = z.object({

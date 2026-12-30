@@ -1,7 +1,7 @@
 import { Router, json } from "express";
 import { rateLimit } from "express-rate-limit";
 import { createOfferService, OfferError } from "../offers/service.js";
-import { publicOfferSchema, quotationIdSchema, offerSettingsSchema, offerLinkSchema, issueOfferLinkSchema } from "../offers/validation.js";
+import { publicOfferSchema, quotationIdSchema, offerSettingsSchema, offerLinkSchema, issueOfferLinkSchema, offerHistorySchema } from "../offers/validation.js";
 
 function errors(logger) {
     return (error, req, res, next) => {
@@ -30,6 +30,12 @@ export function createPublicOffersRouter({ database, logger = console, limiter }
         const parsed = offerLinkSchema.safeParse(req.body);
         if (!parsed.success) return res.status(400).json({ error: "Invalid quotation link" });
         res.json(await service.context(parsed.data.token));
+    });
+    router.post("/api/v1/public/offer-history", contextLimiter, json({ limit: "6kb", inflate: false }), async (req, res) => {
+        res.set("Cache-Control", "no-store");
+        const parsed = offerHistorySchema.safeParse(req.body);
+        if (!parsed.success) return res.status(400).json({ error: "Invalid offer history request" });
+        res.json(await service.history(parsed.data.token, parsed.data.offset));
     });
     router.post("/api/v1/public/offers", submissionLimiter, json({ limit: "16kb", inflate: false }), async (req, res) => {
         res.set("Cache-Control", "no-store");

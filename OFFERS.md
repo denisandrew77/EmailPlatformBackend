@@ -57,9 +57,17 @@ The API rejects client-provided quotation IDs, email addresses, company IDs and 
 
 Country is a supported two-letter ISO code. Postal prefix is exactly two digits. Durations are nonnegative hours up to 8760. Price must be positive, up to 9,999,999,999.99. Numeric fields allow at most two decimal places. Observations are limited to 4000 characters. Currency defaults to EUR. Vehicle types match the main app. Submission IDs are optional UUIDs; the server generates one if omitted.
 
-A confirmed submission returns **201** with `{"submitted":true,"offerId":"<uuid>"}`. The UUID remains internal and is not displayed in the form. The form provides Make another offer. No company details or other offers are publicly returned. Network retries with the same UUID and data remain idempotent while the quotation is open. Reusing an existing UUID for different company/quote/data returns 409. Multiple different UUIDs from the same company are allowed.
+A confirmed submission returns **201** with `{"submitted":true,"offerId":"<uuid>"}`. The UUID remains internal and is not displayed in the form. The form provides Make another offer. The submission receipt contains no company details or other offers; the private history endpoint below returns only the authorized company/quote records. Network retries with the same UUID and data remain idempotent while the quotation is open. Reusing an existing UUID for different company/quote/data returns 409. Multiple different UUIDs from the same company are allowed.
 
 Public submissions remain limited to 10 per IP per 15 minutes, including invalid attempts. Limiters are per API process; use a shared store before scaling. The JSON body limit is 16 KB, and compressed input is rejected. Error messages do not expose SQL or token verification details. The current Render proxy setting is one trusted hop; recheck it if the network topology changes.
+
+## Company offer history on the success page
+
+`POST /api/v1/public/offer-history` accepts only `{"token":"<private-code>","offset":0}`. The code must still be valid, unexpired and unrevoked, and its company email must still match. Company/quotation IDs supplied by the caller are rejected. The backend derives both from the saved private link and filters by **both company ID and quotation ID**. No other company's or quotation's offers are included, even if email addresses are shared.
+
+The response contains `items`, `total`, and `hasMore`, with at most ten records per page, newest first. Items contain the internal UUID key, vehicle, location, durations, price/currency, observations and creation time; no company IDs, email addresses, private codes or link hashes are returned. The form hides UUIDs, shows the just-submitted offer in its summary, and lists previous offers below it. Times are displayed in Europe/Bucharest. Observations are escaped text inside expandable details. Load more requests the next page.
+
+Context and history reads share the 30-per-IP-per-15-minutes read limiter. Responses use `Cache-Control: no-store`; codes are sent in JSON, not query strings. Manually closing a quotation stops new submissions but an otherwise valid link can still read its own company's history. Expired/revoked links cannot read it. The form loads history only after confirmed submission; a failed history read never turns that submission into a failure or sends it again. A separate reload-history action retries the read. No new database migration is needed for history.
 
 ## Closing quotations and reviewing offers
 

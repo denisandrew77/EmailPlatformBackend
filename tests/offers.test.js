@@ -23,7 +23,7 @@ const valid = {
 
 async function setup(t) {
     const calls = [];
-    const state = { rpcError: null, databaseError: null, offersStatus: "open", companyEmail: "carrier@example.com", linkExpires: "2099-01-01T00:00:00Z", revokedAt: null };
+    const state = { rpcError: null, databaseError: null, offersStatus: "open", companyEmail: "carrier@example.com", linkExpires: "2099-01-01T00:00:00Z", revokedAt: null, historyRows: [] };
     t.mock.method(supabase, "rpc", async (name, args) => {
         calls.push({ name, args });
         return { data: args.p_submission_id, error: state.rpcError };
@@ -32,13 +32,18 @@ async function setup(t) {
         const query = { table, filter: {} };
         calls.push(query);
         const builder = {
-            select() { return this; },
+            select(columns) { if (table === "Offers") query.columns = columns; return this; },
             eq(key, value) { query.filter[key] = value; return this; },
             update(value) { query.update = value; return this; },
             async insert(value) { query.insert = value; return { error: state.databaseError }; },
             order() { return this; },
             async range(start, end) {
                 query.range = [start, end];
+                if (table === "Offers" && query.filter.companyId) {
+                    const rows = state.historyRows.filter(row => row.quotationId === query.filter.quotationId && row.companyId === query.filter.companyId);
+                    const fields = query.columns.split(',').map(field => field.trim());
+                    return { data: rows.slice(start, end + 1).map(row => Object.fromEntries(fields.map(field => [field, row[field]]))), count: rows.length, error: state.databaseError };
+                }
                 return { data: [{ id: valid.submissionId, identityVerified: false }], count: 51, error: state.databaseError };
             },
             async maybeSingle() {
@@ -201,4 +206,56 @@ test("only administrators can close offers or change deadlines", async t => {
     assert.equal(response.status, 200);
     assert.equal((await response.json()).offersStatus, "closed");
     assert.deepEqual(calls.filter(call => call.update).map(call => call.update), [{ offersStatus: "closed" }]);
+});
+
+test("private history returns only the link's company and quotation, with safe fields and pagination", async t => {
+    const { base, state, calls } = await setup(t);
+    const ownRows = Array.from({ length: 11 }, (_, i) => ({
+        id: `own-${i}`, quotationId: 10092, companyId: 42, emailAddress: 'private@example.com',
+        vehicleType: 'Caddy', country: 'FR', postalCode: '01', timeToLoading: 1, transitTime: 8,
+        price: 100 + i, currency: 'EUR', observations: 'Available', createdAt: '2026-12-30T12:00:00Z',
+    }));
+    state.historyRows = [
+        { ...ownRows[0], id: 'another-company', companyId: 43 },
+        { ...ownRows[0], id: 'another-quote', quotationId: 10093 },
+        ...ownRows,
+    ];
+    const history = body => fetch(`${base}/api/v1/public/offer-history`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const first = await history({ token });
+    assert.equal(first.status, 200);
+    assert.equal(first.headers.get('cache-control'), 'no-store');
+    const result = await first.json();
+    assert.equal(result.items.length, 10);
+    assert.equal(result.total, 11);
+    assert.equal(result.hasMore, true);
+    assert.ok(result.items.every(row => row.id.startsWith('own-')));
+    assert.ok(result.items.every(row => !('emailAddress' in row) && !('companyId' in row) && !('quotationId' in row)));
+    const query = calls.find(call => call.table === 'Offers');
+    assert.deepEqual(query.filter, { quotationId: 10092, companyId: 42 });
+    assert.deepEqual(query.range, [0, 9]);
+    const last = await (await history({ token, offset: 10 })).json();
+    assert.equal(last.items.length, 1);
+    assert.equal(last.hasMore, false);
+    // Closing submissions doesn't disclose or remove the company's own history.
+    state.offersStatus = 'closed';
+    assert.equal((await history({ token })).status, 200);
+});
+
+test("history rejects unknown, expired and revoked codes and client-selected company/quote IDs", async t => {
+    const { base, state, calls } = await setup(t);
+    const history = body => fetch(`${base}/api/v1/public/offer-history`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    for (const body of [{ token, companyId: 43 }, { token, quotationId: 10093 }, { token, offset: -1 }, { token, offset: '0' }, {}]) {
+        assert.equal((await history(body)).status, 400);
+    }
+    assert.equal((await history({ token: 'B'.repeat(32) })).status, 404);
+    state.linkExpires = '2020-01-01T00:00:00Z';
+    assert.equal((await history({ token })).status, 410);
+    state.linkExpires = '2099-01-01T00:00:00Z';
+    state.revokedAt = new Date().toISOString();
+    assert.equal((await history({ token })).status, 410);
+    assert.ok(!calls.some(call => call.table === 'Offers'));
 });

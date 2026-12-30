@@ -76,6 +76,16 @@ export function createOfferService(database) {
             check(error);
             return data;
         },
+        async history(token, offset) {
+            const link = await recipient(token);
+            const { data, error, count } = await database.from("Offers")
+                .select("id, vehicleType, country, postalCode, timeToLoading, transitTime, price, currency, observations, createdAt", { count: "exact" })
+                .eq("quotationId", link.quotationId).eq("companyId", link.companyId)
+                .order("createdAt", { ascending: false }).order("id", { ascending: false })
+                .range(offset, offset + 9);
+            check(error);
+            return { items: data ?? [], total: count ?? 0, hasMore: offset + (data?.length ?? 0) < (count ?? 0) };
+        },
         async list(quotationId, offset) {
             const { data: quotation, error: quotationError } = await database.from("Quotations")
                 .select("id, offersStatus, offersCloseAt").eq("id", quotationId).maybeSingle();
