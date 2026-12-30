@@ -13,8 +13,7 @@ export const quotationIdSchema = z.string().regex(/^[1-9]\d{0,9}$/)
     .transform(Number).pipe(z.number().int().max(2147483647));
 
 export const publicOfferSchema = z.object({
-    quotationId: z.number().int().positive().max(2147483647),
-    emailAddress: z.string().trim().toLowerCase().max(254).email(),
+    token: z.string().min(20).max(4096),
     vehicleType: z.enum(offerVehicleTypes),
     country: z.string().trim().toUpperCase().refine(value => countries.has(value), "Select a valid country code"),
     postalCode: z.string().trim().regex(/^\d{2}$/, "Enter the two-digit postal prefix"),
@@ -25,6 +24,9 @@ export const publicOfferSchema = z.object({
     observations: z.string().trim().max(4000).default(""),
     submissionId: z.string().uuid().optional(),
 }).strict();
+
+export const offerLinkSchema = z.object({ token: z.string().min(20).max(4096) }).strict();
+export const issueOfferLinkSchema = z.object({ companyId: z.number().int().positive().max(2147483647) }).strict();
 
 export const offerSettingsSchema = z.object({
     offersStatus: z.enum(["open", "closed"]).optional(),

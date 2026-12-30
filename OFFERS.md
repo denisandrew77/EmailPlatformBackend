@@ -1,85 +1,86 @@
-# Public quotation offers
+# Company-specific quotation offer links
 
-Apply `migrations/026_public_quotation_offers.sql` in the Supabase SQL editor before deploying the backend. The migration adds `Offers`, quotation offer settings, and a transactional service-role-only submission function.
+Each offer has a UUID reference. A company can submit multiple offers to the same quotation using its private link. New offers use new submission UUIDs; retries reuse the same UUID and don't insert twice.
 
-Quotation request emails currently omit the public form button and link. The form itself remains available and accepts multiple offers per quotation/email, with a different submission UUID for each new offer.
+## Deployment
 
-Existing quotations start expired when the migration runs. Newly inserted quotations default to accepting offers until the next midnight in **Europe/Bucharest**, stored as a timezone-aware timestamp. Use the administrator endpoint below to reopen an existing quotation with a future deadline or to close a quotation early. A deadline alone does not reopen a manually closed quotation; set its status to `open` too.
+1. Apply `migrations/026_public_quotation_offers.sql` if the offers tables don't exist yet. Existing installations must not rerun 026.
+2. Apply **`migrations/028_private_company_offers.sql`**. This adds the company-bound submission function and retains all existing offers. It does not impose a one-offer limit.
+3. Generate a dedicated random signing key, for example with `openssl rand -hex 32`, and set it as `QUOTE_LINK_SECRET` on the Render API service. All API instances issuing or verifying these links need the same value. Keep it private; do not put it in `VITE_` variables or Git. It is separate from the account-login JWT key. Rotating it invalidates issued links.
+4. Set `OFFER_FORM_URL=https://quote.byexpressautomation.com` on the API and email worker, or use that default. An HTTPS origin without credentials is required.
+5. Deploy the backend API, email worker template, OffersPage and main frontend together. Old `?quote=...&email=...` links are intentionally no longer accepted by the form or public API. Old quotation jobs without a private URL omit the button; they cannot produce an unsigned fallback.
 
-## Public submission
+No production deployment, environment-key configuration, email send or database migration is performed by the source changes themselves.
 
-`POST /api/v1/public/offers` — no login or token. Send uncompressed `application/json`:
+## Link issuance and email delivery
+
+The authenticated quotation campaign fetches its saved, open quotation, signs a separate link for each recipient company, and puts that URL in the queued template data. The quotation email renders the light-blue Make an offer button beside the introduction, plus a plain-text alternative. It stays out of the navy logo header. The worker renders only the supplied private link.
+
+Authorized administrators can also issue a link through:
+
+```
+POST /api/v1/internal/quotations/10092/offer-links
+Authorization: Bearer <normal-admin-token>
+Content-Type: application/json
+
+{"companyId":42}
+```
+
+The response contains `{"url":"https://quote.byexpressautomation.com/#token=..."}`. The signed JWT is bound to the company ID, its normalized email at issuance, quotation ID, purpose, issuer and audience. It uses HS256 with the dedicated key, expires at the quotation deadline or after seven days (whichever is sooner), and contains no account-user `id` claim. Private form tokens do not authenticate to internal APIs.
+
+The fragment isn't sent to the static host or in referrer headers. The form sends the token in JSON to the API. Tokens are bearer credentials: forwarding a private link delegates submission access. They are signed, not encrypted. Don't log tokens or share them publicly. Link possession binds attribution to the invited company but is not proof of an individual's identity; `identityVerified` remains false.
+
+No per-link table or per-link revocation is introduced. Closing a quotation blocks all of its links. Changing the company's email or deleting the company makes its old links invalid. Reopening an unexpired quotation can make an otherwise unexpired link usable again; issue a new link if its original token has expired.
+
+## Public form API
+
+`POST /api/v1/public/offer-context` takes only `{"token":"..."}` and returns only `quotationId` and `offersCloseAt` after verification. Invalid/unknown links return 404, expired links and closed quotations return 410. Context requests are limited to 30 per IP per 15 minutes.
+
+`POST /api/v1/public/offers` accepts:
 
 ```json
 {
-  "quotationId": 10092,
-  "emailAddress": "carrier@example.com",
-  "vehicleType": "3.5T Box",
-  "country": "FR",
-  "postalCode": "31",
-  "timeToLoading": 1.5,
-  "transitTime": 8,
-  "price": "1250.00",
-  "currency": "EUR",
-  "observations": "Vehicle available today",
-  "submissionId": "00000000-0000-4000-8000-000000000001"
+  "token":"<private-token>",
+  "vehicleType":"Caddy",
+  "country":"FR",
+  "postalCode":"01",
+  "timeToLoading":"1.50",
+  "transitTime":"8",
+  "price":"1250.25",
+  "currency":"EUR",
+  "observations":"Available today",
+  "submissionId":"00000000-0000-4000-8000-000000000001"
 }
 ```
 
-- `quotationId` is the integer quotation number, not a string.
-- `emailAddress` must exactly match a company email after trimming and case normalization. It is not pattern-matched. Where legacy duplicate contacts share an email, the lowest company ID is selected deterministically.
-- `vehicleType`: `Caddy`, `3.5T Box`, `3.5T CurtainSide`, or `7.5T Truck - 24T Truck`, matching existing availability categories.
-- `country`: two-letter ISO country code; case is normalized.
-- `postalCode`: exactly two digits, kept as text to preserve a leading zero, following the reference form.
-- `timeToLoading` and `transitTime`: hours, from 0 to 8760, at most two decimal places. Numbers or decimal strings are accepted.
-- `price`: positive, at most two decimal places, maximum 9,999,999,999.99. A decimal string is recommended; the database uses `numeric(12,2)`.
-- `currency`: supported ISO currency code; defaults to `EUR`.
-- `observations`: optional, trimmed, maximum 4000 characters; defaults to empty.
-- `submissionId`: optional client-generated UUID. Generate it once for an offer and reuse it for network retries. Identical retries while the quotation is open return success without inserting twice. Reusing the ID for different fields returns 409. A new ID allows another offer; one-offer-per-company is not enforced. Omitting it makes each successful request a separate offer.
+The API rejects client-provided quotation IDs, email addresses, company IDs and verification flags. It verifies the token and current company record, then derives the company, quotation and email for the database submission. The new RPC checks that exact company ID/email pair, not the first company with a matching email. This also handles two companies sharing an address correctly.
 
-Returns **201** with only `{"submitted":true}` after the database confirms acceptance. No company details, quotation details, or other offers are publicly returned. Opening a form/link does not change anything; this API has no public read endpoint.
+Country is a supported two-letter ISO code. Postal prefix is exactly two digits. Durations are nonnegative hours up to 8760. Price must be positive, up to 9,999,999,999.99. Numeric fields allow at most two decimal places. Observations are limited to 4000 characters. Currency defaults to EUR. Vehicle types match the main app. Submission IDs are optional UUIDs; the server generates one if omitted.
 
-Errors: **400** invalid input or unmatched company email (generic response), **404** unavailable quotation, **410** closed/expired quotation, **409** submission ID collision with different fields, **413** body over 16 KB, **415** unsupported compressed body, **429** rate limit, **500** unexpected backend/database failure. Error responses never include raw database messages.
+A confirmed submission returns **201** with `{"submitted":true,"offerId":"<uuid>"}`. The UUID remains internal and is not displayed in the form. The form provides Make another offer. No company details or other offers are publicly returned. Network retries with the same UUID and data remain idempotent while the quotation is open. Reusing an existing UUID for different company/quote/data returns 409. Multiple different UUIDs from the same company are allowed.
 
-The form may read `quote` and `email` from its eventual URL and submit them as `quotationId` and `emailAddress`. These are unverified contact details, not proof of identity. All stored offers have `identityVerified=false`; clients cannot override company IDs, timestamps, or verification state. The API does not modify company records or accept an offer on behalf of the team.
+Public submissions remain limited to 10 per IP per 15 minutes, including invalid attempts. Limiters are per API process; use a shared store before scaling. The JSON body limit is 16 KB, and compressed input is rejected. Error messages do not expose SQL or token verification details. The current Render proxy setting is one trusted hop; recheck it if the network topology changes.
 
-Public requests are limited to **10 per IP per 15 minutes**, including invalid requests. The limiter runs before JSON parsing. Its built-in store is in memory: it resets on restart and applies per API instance. Use a shared limiter store or edge-wide controls before scaling to multiple instances. `trust proxy` is configured for the current single Render proxy hop; recheck it if the deployment topology changes.
+## Closing quotations and reviewing offers
 
-## Internal listing
+The main app's History page shows Receiving offers or Offers closed. Administrators can expand a quote and click **Stop receiving offers**. The protected endpoint is:
 
-`GET /api/v1/internal/quotations/10092/offers?offset=0`
+```
+PATCH /api/v1/internal/quotations/10092/offers-settings
+Authorization: Bearer <normal-admin-token>
+Content-Type: application/json
 
-Requires the existing internal-user Bearer JWT. External and anonymous users cannot read offers. Returns:
-
-```json
-{
-  "quotation": { "id": 10092, "offersStatus": "open", "offersCloseAt": "2026-12-29T22:00:00Z" },
-  "items": [],
-  "total": 0,
-  "hasMore": false
-}
+{"offersStatus":"closed"}
 ```
 
-Lists 50 offers at a time, newest first. Each item includes its quotation/company IDs, submitted email and form fields, timestamp, and `identityVerified`. Company deletion retains historical offer/email data and sets `companyId` to null. A quotation with offers cannot be deleted without first handling those historical offers.
+The database checks status/deadline in the same transaction that inserts the offer. A row lock orders an in-flight submission against closing: an offer committed before closing is retained; later submissions fail. Opening the form before a quote is closed does not bypass this check. Existing offers remain available to staff.
 
-## Offer deadline/status
+The same administrator endpoint can explicitly reopen a quote with `{"offersStatus":"open","offersCloseAt":"<future ISO timestamp>"}`. Newly created quotes default to closing at the next midnight in Europe/Bucharest.
 
-`PATCH /api/v1/internal/quotations/10092/offers-settings`
+`GET /api/v1/internal/quotations/10092/offers?offset=0` is available only to authenticated internal staff. It returns quotation settings, 50 paginated offer records (including UUID reference and company ID), total and hasMore. Anonymous/external callers cannot read offers. The offer table and both submission RPCs have no anonymous/authenticated-role access; only the backend service role may call them.
 
-Requires the current database administrator role through the existing Bearer JWT flow. Examples:
+## Testing
 
-```json
-{ "offersStatus": "closed" }
-```
+`npm test` covers JWT purpose/audience/expiry, tampering, company contact changes, legacy-request rejection, admin-only link issuance and closing, normal campaigns, and existing backend behavior. Tests mock delivery and never send email.
 
-```json
-{ "offersStatus": "open", "offersCloseAt": "2026-12-30T00:00:00+02:00" }
-```
-
-Deadlines require an ISO timestamp with an explicit timezone and must be in the future. Both the status and deadline are checked by the database during every submission. A row lock serializes submissions against deadline/status changes, so an API precheck cannot bypass a concurrent close.
-
-## Database permissions and tests
-
-`Offers` has RLS enabled, no grants to `public`, `anon`, or `authenticated`, and no direct public policies. The submission RPC is executable only by `service_role`; the public HTTP endpoint calls it through the backend. This is separate from application JWT authentication. Existing service-role access to `Companies` and `Quotations` is required.
-
-Run `npm test` for HTTP validation, authorization, rate-limit and regression tests. To exercise the SQL migration against a disposable local PostgreSQL database, set `OFFERS_TEST_DATABASE_URL` with hostname `localhost`/`127.0.0.1` and database name `offers_test`, then run `node --test tests/offers.integration.test.js`. That test **resets the public schema in that test database**; it rejects other database names/remote hosts. It checks expiry, midnight defaults, exact email matching, concurrent duplicate retries, history preservation, and database grants.
+For SQL integration, set `OFFERS_TEST_DATABASE_URL` to a disposable local `offers_test` database and run `node --test tests/offers.integration.test.js`. The test resets only that named local database. It applies 026 and 028, checks exact company attribution (including shared email addresses), permissions, retries, concurrent multiple offers, deadlines and closing. No live Supabase data is used.

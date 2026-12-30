@@ -9,18 +9,22 @@ import { createPublicOffersRouter } from "../endpoints/offers.js";
 process.env.SUPABASE_URL = "https://offers-auth.example.test";
 process.env.SUPABASE_SERVICE_ROLE_KEY = "test-key";
 process.env.ACCESS_TOKEN_SECRET = "offers-test-only-secret";
+process.env.QUOTE_LINK_SECRET = "private-offer-test-secret-at-least-32-bytes";
 const { dbRouter } = await import("../endpoints/dbService.js");
 const { supabase } = await import("../SupabaseClient/supabaseClient.js");
 
+const { createQuotationOfferLink } = await import("../offers/links.js");
+const privateUrl = createQuotationOfferLink({ id: 10092, offersStatus: "open", offersCloseAt: "2099-01-01T00:00:00Z" }, { id: 42, emailAddress: "carrier@example.com" });
+const token = new URLSearchParams(new URL(privateUrl).hash.slice(1)).get("token");
 const valid = {
-    quotationId: 10092, emailAddress: " Carrier@Example.com ", vehicleType: "Caddy",
+    token, vehicleType: "Caddy",
     country: "fr", postalCode: "01", timeToLoading: "1.50", transitTime: 8, price: "1250.25",
     observations: "Available today", submissionId: "00000000-0000-4000-8000-000000000001",
 };
 
 async function setup(t) {
     const calls = [];
-    const state = { rpcError: null, databaseError: null };
+    const state = { rpcError: null, databaseError: null, offersStatus: "open", companyEmail: "carrier@example.com" };
     t.mock.method(supabase, "rpc", async (name, args) => {
         calls.push({ name, args });
         return { data: args.p_submission_id, error: state.rpcError };
@@ -38,8 +42,9 @@ async function setup(t) {
                 return { data: [{ id: valid.submissionId, identityVerified: false }], count: 51, error: state.databaseError };
             },
             async maybeSingle() {
+                if (table === "Companies") return { data: { id: query.filter.id, emailAddress: state.companyEmail }, error: state.databaseError };
                 if (table === "Users") return { data: { id: query.filter.id, adminRole: query.filter.id === 1 }, error: null };
-                return { data: { id: query.filter.id, offersStatus: "open", offersCloseAt: "2099-01-01T00:00:00Z", ...query.update }, error: state.databaseError };
+                return { data: { id: query.filter.id, offersStatus: state.offersStatus, offersCloseAt: "2099-01-01T00:00:00Z", ...query.update }, error: state.databaseError };
             },
         };
         return builder;
@@ -64,8 +69,9 @@ test("public form normalizes input, defaults EUR, and returns only a receipt wit
     const response = await post();
     assert.equal(response.status, 201);
     assert.equal(response.headers.get("cache-control"), "no-store");
-    assert.deepEqual(await response.json(), { submitted: true });
-    assert.deepEqual(calls, [{ name: "submit_public_offer", args: {
+    assert.deepEqual(await response.json(), { submitted: true, offerId: valid.submissionId });
+    assert.deepEqual(calls, [{ table: "Companies", filter: { id: 42 } }, { name: "submit_company_offer", args: {
+        p_company_id: 42,
         p_quotation_id: 10092, p_email_address: "carrier@example.com", p_vehicle_type: "Caddy",
         p_country: "FR", p_postal_code: "01", p_time_to_loading: 1.5, p_transit_time: 8,
         p_price: 1250.25, p_currency: "EUR", p_observations: "Available today", p_submission_id: valid.submissionId,
@@ -77,7 +83,7 @@ test("rejects malformed, oversized, and privileged fields before database access
     for (const body of [
         { ...valid, companyId: 1 }, { ...valid, identityVerified: true }, { ...valid, htgApp: true },
         { ...valid, postalCode: "1" }, { ...valid, timeToLoading: -1 }, { ...valid, price: 0 },
-        { ...valid, transitTime: 1.234 }, { ...valid, emailAddress: "not-an-email" },
+        { ...valid, transitTime: 1.234 }, { ...valid, token: "bad" },
         { ...valid, vehicleType: "anything" }, { ...valid, country: "ZZ" },
     ]) assert.equal((await post(body)).status, 400);
     assert.deepEqual(calls, []);
@@ -109,6 +115,45 @@ test("limits public requests, including invalid submissions", async t => {
     assert.equal(limited.status, 429);
     assert(limited.headers.has("retry-after"));
     assert.deepEqual(calls, []);
+});
+
+test("private context reveals only the quote and closing time; closed quotes are rejected", async t => {
+    const { base, state } = await setup(t);
+    const resolve = () => fetch(`${base}/api/v1/public/offer-context`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }),
+    });
+    const response = await resolve();
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { quotationId: 10092, offersCloseAt: "2099-01-01T00:00:00Z" });
+    state.offersStatus = "closed";
+    assert.equal((await resolve()).status, 410);
+});
+
+test("tampered links, account JWTs and email-only requests cannot submit offers", async t => {
+    const { post, calls, state } = await setup(t);
+    const parts = token.split('.');
+    parts[1] = Buffer.from(JSON.stringify({ quotationId: 999, companyId: 43 })).toString('base64url');
+    assert.equal((await post({ ...valid, token: parts.join('.') })).status, 404);
+    assert.equal((await post({ ...valid, token: jwt.sign({ id: 1 }, process.env.ACCESS_TOKEN_SECRET) })).status, 404);
+    const { token: ignored, ...legacy } = valid;
+    assert.equal((await post({ ...legacy, quotationId: 10092, emailAddress: 'carrier@example.com' })).status, 400);
+    state.companyEmail = 'changed@example.com';
+    assert.equal((await post()).status, 404);
+    assert(!calls.some(call => call.name === 'submit_company_offer'));
+});
+
+test("only administrators can issue a private link for a chosen company", async t => {
+    const { base, auth } = await setup(t);
+    const issue = headers => fetch(`${base}/api/v1/internal/quotations/10092/offer-links`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ companyId: 42 }),
+    });
+    assert.equal((await issue({})).status, 401);
+    assert.equal((await issue(auth(2))).status, 403);
+    const response = await issue(auth(1));
+    assert.equal(response.status, 201);
+    const { url } = await response.json();
+    assert.equal(new URL(url).search, '');
+    assert.ok(new URLSearchParams(new URL(url).hash.slice(1)).get('token'));
 });
 
 test("public route enforces JSON parsing and the 16 KB limit", async t => {

@@ -6,6 +6,7 @@ import { sendEmail } from "../services/emailSenderService.js";
 import { hashPassword, isPasswordHash, verifyPassword } from "../services/passwordService.js";
 import { quotationScheduleError } from "../services/quotationSchedule.js";
 import { getEmailAllowance, validateAllowance } from "../services/emailAllowanceService.js";
+import { createQuotationOfferLink } from "../offers/links.js";
 import { createInternalOffersRouter } from "./offers.js";
 import {
     buildUncategorizedCompanyEmailJobs,
@@ -199,6 +200,8 @@ const quotationCategoriesToTypeList = (quotation) => {
 
 const toQuotationResponse = (quotation, goods, users = []) => ({
     id: quotation.id,
+    offersStatus: quotation.offersStatus,
+    offersCloseAt: quotation.offersCloseAt,
     dateSent: quotation.createdAt ? new Date(quotation.createdAt).toLocaleDateString("ro-RO") : "",
     sender: {
         postalCode: quotation.senderPostalCode,
@@ -1050,6 +1053,18 @@ dbRouter.post("/queueCompanyEmailCampaign", async (req, res) => {
         return res.status(500).json({ error: error.message });
     }
 
+    let offerQuotation;
+    if (template === "quotationRequest") {
+        const { data, error: quoteError } = await supabase.from("Quotations")
+            .select("id, offersStatus, offersCloseAt").eq("id", Number(templateData.loadOrder)).maybeSingle();
+        if (quoteError) return res.status(500).json({ error: "Unable to load quotation" });
+        if (!data) return res.status(404).json({ error: "Quotation is unavailable" });
+        if (data.offersStatus !== "open" || Date.parse(data.offersCloseAt) <= Date.now()) {
+            return res.status(410).json({ error: "This quotation is no longer accepting offers" });
+        }
+        offerQuotation = data;
+    }
+
     console.log("Queue campaign observations present:", Boolean(String(observations ?? templateData.observations ?? "").trim()));
 
     const jobs = companies
@@ -1065,6 +1080,7 @@ dbRouter.post("/queueCompanyEmailCampaign", async (req, res) => {
                 observations: observations ?? templateData.observations ?? "",
                 unsubscribeUrl: createUnsubscribeUrl(req, company),
                 company,
+                offerUrl: offerQuotation ? createQuotationOfferLink(offerQuotation, company) : undefined,
             },
             metadata: {
                 companyId: company.id,

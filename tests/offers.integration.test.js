@@ -29,6 +29,7 @@ test("public offers migration, grants, expiry, matching, and concurrent retries 
         insert into public."Companies" values (42, 'Carrier@Example.com'), (43, 'other@example.com');
     `);
     await sql(await readFile(new URL("../migrations/026_public_quotation_offers.sql", import.meta.url), "utf8"));
+    await sql(await readFile(new URL("../migrations/028_private_company_offers.sql", import.meta.url), "utf8"));
     assert.equal(await sql(`select "offersCloseAt" <= clock_timestamp() from "Quotations" where id = 1`), "t");
     await sql(`insert into "Quotations" (id) values (2)`);
     assert.equal(await sql(`select
@@ -38,7 +39,7 @@ test("public offers migration, grants, expiry, matching, and concurrent retries 
         from "Quotations" where id = 2`), "t");
 
     const offer = (id = "00000000-0000-4000-8000-000000000001", quote = 2, email = " carrier@example.com ", price = "1250.25") =>
-        `set role service_role; select submit_public_offer(${quote}, '${email}', 'Caddy', 'FR', '01', 1.5, 8, ${price}, 'EUR', 'Available', '${id}'::uuid)`;
+        `set role service_role; select submit_company_offer(42, ${quote}, '${email}', 'Caddy', 'FR', '01', 1.5, 8, ${price}, 'EUR', 'Available', '${id}'::uuid)`;
     const id = "00000000-0000-4000-8000-000000000001";
     // Two transactions racing with the same submission ID still create one offer.
     assert.deepEqual(await Promise.all([sql(offer()), sql(offer())]), [id, id]);
@@ -73,6 +74,13 @@ test("public offers migration, grants, expiry, matching, and concurrent retries 
         sql(offer("00000000-0000-4000-8000-000000000005", 3)),
     ]);
     assert.equal(await sql(`select count(*) from "Offers" where "quotationId" = 3`), "2");
+    // Two company records can share an email: the signed company ID still determines ownership.
+    await sql(`insert into "Companies" values (44, 'carrier@example.com')`);
+    const anotherCompanyOffer = offer("00000000-0000-4000-8000-000000000006", 3).replace('submit_company_offer(42,', 'submit_company_offer(44,');
+    await sql(anotherCompanyOffer);
+    assert.equal(await sql(`select "companyId" from "Offers" where id = '00000000-0000-4000-8000-000000000006'`), "44");
+    await assert.rejects(sql(anotherCompanyOffer.replace('submit_company_offer(44,', 'submit_company_offer(42,')), /Submission ID already used/);
+    await assert.rejects(sql(offer("00000000-0000-4000-8000-000000000007", 3).replace('submit_company_offer(42,', 'submit_company_offer(43,')), /Unable to submit/);
     await sql(`delete from "Companies" where id = 42`);
     assert.equal(await sql(`select "companyId" is null and "emailAddress" = 'carrier@example.com' from "Offers" where id = '${id}'`), "t");
     await assert.rejects(sql(`delete from "Quotations" where id = 2`), /foreign key constraint/);

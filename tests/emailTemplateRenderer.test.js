@@ -8,10 +8,20 @@ test("quotation emails omit the quote form button and link", () => {
         template: "quotationRequest",
         templateData: { loadOrder: 10092, goods: [] },
     });
-    assert.doesNotMatch(rendered.html, /Make an offer|quote\.byexpressautomation\.com|intro-action/);
+    assert.doesNotMatch(rendered.html, /Make an offer|quote\.byexpressautomation\.com/);
     assert.doesNotMatch(rendered.text, /Make an offer|quote\.byexpressautomation\.com/);
     assert.match(rendered.html, /Load order:/);
     assert.match(rendered.html, /10092/);
+});
+
+test("quotation emails show the private offer button only for a supplied private link", () => {
+    const url = 'https://quote.byexpressautomation.com/#token=header.payload.signature';
+    const email = renderEmailTemplate({ to: 'carrier@example.com', template: 'quotationRequest', templateData: { loadOrder: 10092, goods: [], offerUrl: url } });
+    assert.match(email.html, /Make an offer/);
+    assert.ok(email.html.includes(`href="${url}"`));
+    assert.ok(email.html.indexOf('Make an offer') > email.html.indexOf('Hello,'));
+    assert.ok(email.text.includes(url));
+    assert.throws(() => renderEmailTemplate({ template: 'quotationRequest', templateData: { offerUrl: 'https://attacker.example/#token=abc' } }), /Invalid private/);
 });
 
 test("plain messages use the quotation email shell and escape custom content", () => {

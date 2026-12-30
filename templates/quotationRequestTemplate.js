@@ -59,7 +59,17 @@ const getObservations = (data) => {
   return String(data.observations ?? data.observation ?? data.remarks ?? "").trim();
 };
 
+const getOfferUrl = (data) => {
+  if (!data.offerUrl) return "";
+  const url = new URL(data.offerUrl);
+  const expected = new URL(process.env.OFFER_FORM_URL || "https://quote.byexpressautomation.com");
+  if (url.protocol !== "https:" || url.origin !== expected.origin || url.username || url.password
+    || !new URLSearchParams(url.hash.slice(1)).get("token")) throw new Error("Invalid private quotation link");
+  return url.toString();
+};
+
 const buildText = (data) => {
+  const offerUrl = getOfferUrl(data);
   const observations = getObservations(data);
   const lines = [
     "Hello,",
@@ -79,6 +89,7 @@ const buildText = (data) => {
   if (observations) {
     lines.push("", "Observations:", observations);
   }
+  if (offerUrl) lines.push("", `Make an offer: ${offerUrl}`);
 
   const textLines = [
     ...lines,
@@ -101,6 +112,7 @@ const buildText = (data) => {
 
 export const buildQuotationRequestEmail = (data) => {
   const logoUrl = process.env.BYEXPRESS_LOGO_URL;
+  const offerUrl = getOfferUrl(data);
   const subject = data.subject ?? buildSubject(data);
   const text = buildText(data);
   const observations = getObservations(data);
@@ -110,6 +122,12 @@ export const buildQuotationRequestEmail = (data) => {
 <html>
   <head>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+      @media only screen and (max-width:600px) {
+        .intro-copy, .intro-action { display:block !important; width:100% !important; }
+        .intro-action { padding:16px 0 0 !important; text-align:left !important; }
+      }
+    </style>
   </head>
   <body style="margin:0; padding:0; background:#f4f7fb; font-family: Arial, Helvetica, sans-serif; color:#172033;">
     <div style="display:none; max-height:0; overflow:hidden;">${escapeHtml(subject)}</div>
@@ -126,8 +144,17 @@ export const buildQuotationRequestEmail = (data) => {
         </div>
 
         <div style="padding:28px;">
-          <p style="font-size:16px; line-height:1.5; margin:0 0 16px;">Hello,</p>
-          <p style="font-size:16px; line-height:1.5; margin:0 0 24px;">Can i have your best price and service option for the transport below?</p>
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="width:100%; margin:0 0 24px;">
+            <tr><td class="intro-copy" style="vertical-align:middle;">
+              <p style="font-size:16px; line-height:1.5; margin:0 0 16px;">Hello,</p>
+              <p style="font-size:16px; line-height:1.5; margin:0;">Can i have your best price and service option for the transport below?</p>
+            </td>
+            ${offerUrl ? `<td class="intro-action" align="right" style="width:180px; padding-left:20px; vertical-align:middle;">
+              <table role="presentation" cellspacing="0" cellpadding="0"><tr><td bgcolor="#c7e8ff" style="background:#c7e8ff; border-radius:12px; mso-padding-alt:12px 20px;">
+                <a href="${escapeHtml(offerUrl)}" style="display:inline-block; padding:12px 20px; border-radius:12px; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif; font-size:15px; line-height:20px; font-weight:500; color:#12365b; text-decoration:none; white-space:nowrap;">Make an offer <span aria-hidden="true" style="margin-left:10px;">&#8599;</span></a>
+              </td></tr></table>
+            </td>` : ""}</tr>
+          </table>
 
           <div style="border:1px solid #e2e8f0; border-radius:10px; background:#f8fafc; padding:18px 20px; margin:0 0 22px;">
             <div style="font-size:16px; line-height:1.4; font-weight:700; color:#64748b; text-transform:uppercase;">

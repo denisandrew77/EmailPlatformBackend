@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { createQuotationOfferLink, verifyQuotationOfferToken } from "./links.js";
 
 export class OfferError extends Error {
     constructor(status, message) {
@@ -20,12 +21,50 @@ function check(error) {
 }
 
 export function createOfferService(database) {
+    const quotation = async (id) => {
+        const { data, error } = await database.from("Quotations")
+            .select("id, offersStatus, offersCloseAt").eq("id", id).maybeSingle();
+        check(error);
+        if (!data) throw new OfferError(404, "Quotation is unavailable");
+        if (data.offersStatus !== "open" || Date.parse(data.offersCloseAt) <= Date.now()) {
+            throw new OfferError(410, "This quotation is no longer accepting offers");
+        }
+        return data;
+    };
+    const company = async (id) => {
+        const { data, error } = await database.from("Companies").select("id, emailAddress").eq("id", id).maybeSingle();
+        check(error);
+        if (!data?.emailAddress) throw new OfferError(404, "Quotation link is unavailable");
+        return { ...data, emailAddress: data.emailAddress.trim().toLowerCase() };
+    };
+    const recipient = async (token) => {
+        let claims;
+        try { claims = verifyQuotationOfferToken(token); }
+        catch (error) {
+            if (error.name === "TokenExpiredError") throw new OfferError(410, "This quotation link has expired");
+            throw new OfferError(404, "Quotation link is unavailable");
+        }
+        const current = await company(claims.companyId);
+        if (current.emailAddress !== claims.emailAddress) throw new OfferError(404, "Quotation link is unavailable");
+        return claims;
+    };
     return {
+        async context(token) {
+            const claims = await recipient(token);
+            const quote = await quotation(claims.quotationId);
+            return { quotationId: quote.id, offersCloseAt: quote.offersCloseAt };
+        },
+        async issueLink(quotationId, companyId) {
+            const [quote, recipientCompany] = await Promise.all([quotation(quotationId), company(companyId)]);
+            return { url: createQuotationOfferLink(quote, recipientCompany) };
+        },
         async submit(offer) {
+            const claims = await recipient(offer.token);
             // The RPC rechecks deadlines and stores the offer in one transaction.
-            const { error } = await database.rpc("submit_public_offer", {
-                p_quotation_id: offer.quotationId,
-                p_email_address: offer.emailAddress,
+            const { data, error } = await database.rpc("submit_company_offer", {
+                p_company_id: claims.companyId,
+                p_quotation_id: claims.quotationId,
+                p_email_address: claims.emailAddress,
                 p_vehicle_type: offer.vehicleType,
                 p_country: offer.country,
                 p_postal_code: offer.postalCode,
@@ -37,6 +76,7 @@ export function createOfferService(database) {
                 p_submission_id: offer.submissionId || randomUUID(),
             });
             check(error);
+            return data;
         },
         async list(quotationId, offset) {
             const { data: quotation, error: quotationError } = await database.from("Quotations")

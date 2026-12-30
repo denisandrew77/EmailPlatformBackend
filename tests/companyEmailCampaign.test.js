@@ -5,11 +5,13 @@ import jwt from "jsonwebtoken";
 process.env.SUPABASE_URL = "https://database.example.test";
 process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role-key";
 process.env.ACCESS_TOKEN_SECRET = "test-campaign-secret";
+process.env.QUOTE_LINK_SECRET = "private-campaign-secret-at-least-32-bytes";
 process.env.AWS_REGION = "eu-west-1";
 process.env.SQS_EMAIL_QUEUE_URL = "https://sqs.example.test/email";
 
 const { dbRouter } = await import("../endpoints/dbService.js");
 const { sqsClient } = await import("../aws/awsClients.js");
+const { verifyQuotationOfferToken } = await import("../offers/links.js");
 const handler = dbRouter.stack.find(
     (layer) => layer.route?.path === "/queueCompanyEmailCampaign",
 ).route.stack[0].handle;
@@ -23,6 +25,7 @@ const invoke = async (t, body, companies = []) => {
         if (url.pathname === "/rest/v1/Users") {
             return Response.json({ id: 1, userName: "admin", adminRole: true });
         }
+        if (url.pathname === "/rest/v1/Quotations") return Response.json({ id: 10092, offersStatus: "open", offersCloseAt: "2099-01-01T00:00:00Z" });
         assert.equal(url.pathname, "/rest/v1/Companies");
         queries.push(url.searchParams);
         return Response.json(companies);
@@ -41,6 +44,7 @@ const invoke = async (t, body, companies = []) => {
         body: {
             template: "quotationRequest",
             templateData: {
+                loadOrder: 10092,
                 loading: { date: "2026-11-02", time: "10.00" },
                 delivery: { date: "2026-11-03", time: "08.00" },
             },
@@ -80,6 +84,11 @@ for (const category of ["threeTonnCategory", "sevenTonnCategory", "caddyCategory
         assert.deepEqual(queries[0].getAll("or"), ["(unsubscribed.is.false,unsubscribed.is.null)"]);
         assert.deepEqual(jobs.map((job) => job.to), [company.emailAddress]);
         assert.equal(jobs[0].template, "quotationRequest");
+        const privateUrl = new URL(jobs[0].templateData.offerUrl);
+        const claims = verifyQuotationOfferToken(new URLSearchParams(privateUrl.hash.slice(1)).get('token'));
+        assert.equal(privateUrl.search, '');
+        assert.equal(claims.companyId, company.id);
+        assert.equal(claims.quotationId, 10092);
         assert.match(jobs[0].templateData.unsubscribeUrl, /\/unsubscribe\?token=/);
     });
 }
