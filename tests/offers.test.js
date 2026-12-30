@@ -201,7 +201,7 @@ test("offer listing rejects anonymous and external users and permits internal em
     assert.equal(body.total, 51);
     assert.equal(body.hasMore, false);
     assert.deepEqual(calls.find(call => call.table === "Offers").filter, { quotationId: 10092 });
-    assert.deepEqual(calls.find(call => call.table === "Offers").range, [50, 99]);
+    assert.deepEqual(calls.find(call => call.table === "Offers").range, [50, 64]);
 });
 
 test("only administrators can close offers or change deadlines", async t => {

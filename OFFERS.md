@@ -86,7 +86,7 @@ The database checks status/deadline in the same transaction that inserts the off
 
 The same administrator endpoint can explicitly reopen a quote with `{"offersStatus":"open","offersCloseAt":"<future ISO timestamp>"}`. Newly created quotes default to closing at the next midnight in Europe/Bucharest.
 
-`GET /api/v1/internal/quotations/10092/offers?offset=0` is available only to authenticated internal staff. It returns quotation settings, 50 paginated offer records (including UUID reference and company ID), total and hasMore. Anonymous/external callers cannot read offers. The offer/link tables and all submission RPCs have no anonymous/authenticated-role access; only the backend service role may call them.
+`GET /api/v1/internal/quotations/10092/offers?offset=0` is available only to authenticated internal staff. It returns quotation settings, 15 paginated offer records ordered by price ascending, then UUID for stable ties (including UUID reference, company ID, saved recipient email, current company name and phone number), total and hasMore. Only companies referenced on the current page are fetched for contact details. History loads the table on demand and uses Load more for subsequent pages. Anonymous/external callers cannot read offers. The offer/link tables and all submission RPCs have no anonymous/authenticated-role access; only the backend service role may call them.
 
 ## Testing
 

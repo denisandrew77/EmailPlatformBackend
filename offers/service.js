@@ -93,10 +93,21 @@ export function createOfferService(database) {
             if (!quotation) throw new OfferError(404, "Quotation is unavailable");
             const { data, error, count } = await database.from("Offers")
                 .select("id, quotationId, companyId, emailAddress, vehicleType, country, postalCode, timeToLoading, transitTime, price, currency, observations, createdAt, identityVerified", { count: "exact" })
-                .eq("quotationId", quotationId).order("createdAt", { ascending: false })
-                .order("id", { ascending: false }).range(offset, offset + 49);
+                .eq("quotationId", quotationId).order("price", { ascending: true })
+                .order("id", { ascending: true }).range(offset, offset + 14);
             check(error);
-            return { quotation, items: data ?? [], total: count ?? 0, hasMore: offset + (data?.length ?? 0) < (count ?? 0) };
+            const companyIds = [...new Set((data ?? []).map(offer => offer.companyId).filter(id => id != null))];
+            const { data: companies, error: companiesError } = companyIds.length
+                ? await database.from("Companies").select("id, name, phoneNumber").in("id", companyIds)
+                : { data: [], error: null };
+            check(companiesError);
+            const companyById = new Map((companies ?? []).map(company => [company.id, company]));
+            const items = (data ?? []).map(offer => ({
+                ...offer,
+                companyName: companyById.get(offer.companyId)?.name ?? null,
+                phoneNumber: companyById.get(offer.companyId)?.phoneNumber ?? null,
+            }));
+            return { quotation, items, total: count ?? 0, hasMore: offset + items.length < (count ?? 0) };
         },
         async settings(quotationId, settings) {
             const { data, error } = await database.from("Quotations").update(settings)
