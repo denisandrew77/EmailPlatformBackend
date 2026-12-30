@@ -31,6 +31,7 @@ test("public offers migration, grants, expiry, matching, and concurrent retries 
     await sql(await readFile(new URL("../migrations/026_public_quotation_offers.sql", import.meta.url), "utf8"));
     await sql(await readFile(new URL("../migrations/028_private_company_offers.sql", import.meta.url), "utf8"));
     await sql(await readFile(new URL("../migrations/029_short_quotation_offer_links.sql", import.meta.url), "utf8"));
+    await sql(await readFile(new URL("../migrations/030_offer_postal_code_length.sql", import.meta.url), "utf8"));
     assert.equal(await sql(`select "offersCloseAt" <= clock_timestamp() from "Quotations" where id = 1`), "t");
     await sql(`insert into "Quotations" (id) values (2)`);
     assert.equal(await sql(`select
@@ -75,6 +76,11 @@ test("public offers migration, grants, expiry, matching, and concurrent retries 
         sql(offer("00000000-0000-4000-8000-000000000005", 3)),
     ]);
     assert.equal(await sql(`select count(*) from "Offers" where "quotationId" = 3`), "2");
+    await sql(offer('00000000-0000-4000-8000-000000000020', 3).replace("'FR', '01'", "'FR', '01ABCD'"));
+    assert.equal(await sql(`select "postalCode" from "Offers" where id = '00000000-0000-4000-8000-000000000020'`), '01ABCD');
+    for (const postalCode of ['1', '1234567']) {
+        await assert.rejects(sql(offer('00000000-0000-4000-8000-000000000021', 3).replace("'FR', '01'", `'FR', '${postalCode}'`)), /postalCode_check/);
+    }
     // Two company records can share an email: the signed company ID still determines ownership.
     await sql(`insert into "Companies" values (44, 'carrier@example.com')`);
     const anotherCompanyOffer = offer("00000000-0000-4000-8000-000000000006", 3).replace('submit_company_offer(42,', 'submit_company_offer(44,');

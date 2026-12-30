@@ -16,7 +16,7 @@ export const publicOfferSchema = z.object({
     token: z.string().regex(/^[A-Za-z0-9_-]{32}$/),
     vehicleType: z.enum(offerVehicleTypes),
     country: z.string().trim().toUpperCase().refine(value => countries.has(value), "Select a valid country code"),
-    postalCode: z.string().trim().regex(/^\d{2}$/, "Enter the two-digit postal prefix"),
+    postalCode: z.string().trim().min(2, "Use 2–6 characters").max(6, "Use 2–6 characters"),
     timeToLoading: decimal(8760),
     transitTime: decimal(8760),
     price: decimal(9999999999.99, true),

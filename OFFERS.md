@@ -7,8 +7,9 @@ Each offer has a UUID reference. A company can submit multiple offers to the sam
 1. Apply `migrations/026_public_quotation_offers.sql` if the offers tables don't exist yet. Existing installations must not rerun 026.
 2. Apply **`migrations/028_private_company_offers.sql`**. This adds the company-bound submission function and retains all existing offers. It does not impose a one-offer limit.
 3. Apply **`migrations/029_short_quotation_offer_links.sql`** after 028. It adds the private-link table and the function that rechecks stored links while submitting. No offer data is deleted. `QUOTE_LINK_SECRET` is no longer used for this link format and can be removed after deployment.
-4. Set `OFFER_FORM_URL=https://quote.byexpressautomation.com` on the API and email worker, or use that default. An HTTPS origin without credentials is required.
-5. Deploy the backend API, email worker template, OffersPage and main frontend together. Old `?quote=...&email=...` links and the earlier long `#token=...` signed links are no longer accepted. Issue new short links for testing. Drain old queued template jobs before upgrading the worker, or requeue them with fresh short links. Old quotation jobs without a private URL omit the button; they cannot produce an unsigned fallback.
+4. Apply **`migrations/030_offer_postal_code_length.sql`** to allow postal codes of 2–6 characters. Existing two-digit values remain valid.
+5. Set `OFFER_FORM_URL=https://quote.byexpressautomation.com` on the API and email worker, or use that default. An HTTPS origin without credentials is required.
+6. Deploy the backend API, email worker template, OffersPage and main frontend together. Old `?quote=...&email=...` links and the earlier long `#token=...` signed links are no longer accepted. Issue new short links for testing. Drain old queued template jobs before upgrading the worker, or requeue them with fresh short links. Old quotation jobs without a private URL omit the button; they cannot produce an unsigned fallback.
 
 No production deployment, environment-key configuration, email send or database migration is performed by the source changes themselves.
 
@@ -55,7 +56,7 @@ Links can be revoked by setting their `revokedAt` timestamp through authorized d
 
 The API rejects client-provided quotation IDs, email addresses, company IDs and verification flags. It looks up the code hash and checks expiry/revocation and the current company, then calls the linked-submission RPC. That RPC locks and rechecks the link before delegating to the company-bound submission function, which checks that exact company ID/email pair, not the first company with a matching email. This also handles two companies sharing an address correctly.
 
-Country is a supported two-letter ISO code. Postal prefix is exactly two digits. Durations are nonnegative hours up to 8760. Price must be positive, up to 9,999,999,999.99. Numeric fields allow at most two decimal places. Observations are limited to 4000 characters. Currency defaults to EUR. Vehicle types match the main app. Submission IDs are optional UUIDs; the server generates one if omitted.
+Country is a supported two-letter ISO code. Postal code is 2–6 characters after trimming and is stored as text, preserving letters and leading zeros. Durations are nonnegative hours up to 8760. Price must be positive, up to 9,999,999,999.99. Numeric fields allow at most two decimal places. Observations are limited to 4000 characters. Currency defaults to EUR. Vehicle types match the main app. Submission IDs are optional UUIDs; the server generates one if omitted.
 
 A confirmed submission returns **201** with `{"submitted":true,"offerId":"<uuid>"}`. The UUID remains internal and is not displayed in the form. The form provides Make another offer. The submission receipt contains no company details or other offers; the private history endpoint below returns only the authorized company/quote records. Network retries with the same UUID and data remain idempotent while the quotation is open. Reusing an existing UUID for different company/quote/data returns 409. Multiple different UUIDs from the same company are allowed.
 
@@ -91,4 +92,4 @@ The same administrator endpoint can explicitly reopen a quote with `{"offersStat
 
 `npm test` covers random-code issuance, hash-only storage, expiry/revocation, unknown codes, company contact changes, legacy-request rejection, admin-only link issuance and closing, normal campaigns, and existing backend behavior. Tests mock delivery and never send email.
 
-For SQL integration, set `OFFERS_TEST_DATABASE_URL` to a disposable local `offers_test` database and run `node --test tests/offers.integration.test.js`. The test resets only that named local database. It applies 026, 028 and 029, checks exact company attribution (including shared email addresses), permissions, retries, concurrent multiple offers, deadlines and closing. No live Supabase data is used.
+For SQL integration, set `OFFERS_TEST_DATABASE_URL` to a disposable local `offers_test` database and run `node --test tests/offers.integration.test.js`. The test resets only that named local database. It applies 026, 028, 029 and 030, checks exact company attribution (including shared email addresses), permissions, retries, concurrent multiple offers, deadlines and closing. No live Supabase data is used.

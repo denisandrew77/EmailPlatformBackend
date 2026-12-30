@@ -105,6 +105,15 @@ test("validates currency, amounts, observation length, and submission IDs", () =
     assert.equal(publicOfferSchema.safeParse({ ...valid, currency: "gbp", price: 0.01 }).data.currency, "GBP");
 });
 
+test("postal codes accept 2–6 trimmed characters and preserve letters and leading zeros", () => {
+    for (const postalCode of ['01', '31000', '01ABCD', '12 AB', ' 00123 ']) {
+        assert.equal(publicOfferSchema.parse({ ...valid, postalCode }).postalCode, postalCode.trim());
+    }
+    for (const postalCode of ['', '1', '1234567', '  ']) {
+        assert.equal(publicOfferSchema.safeParse({ ...valid, postalCode }).success, false);
+    }
+});
+
 test("handles unavailable and closed quotations and unknown emails without leaking database errors", async t => {
     const { post, state } = await setup(t);
     for (const [code, status] of [["PT404", 404], ["PT410", 410], ["PT400", 400], ["PT409", 409], ["08006", 500]]) {
