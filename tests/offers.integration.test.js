@@ -30,6 +30,7 @@ test("public offers migration, grants, expiry, matching, and concurrent retries 
     `);
     await sql(await readFile(new URL("../migrations/026_public_quotation_offers.sql", import.meta.url), "utf8"));
     await sql(await readFile(new URL("../migrations/028_private_company_offers.sql", import.meta.url), "utf8"));
+    await sql(await readFile(new URL("../migrations/029_short_quotation_offer_links.sql", import.meta.url), "utf8"));
     assert.equal(await sql(`select "offersCloseAt" <= clock_timestamp() from "Quotations" where id = 1`), "t");
     await sql(`insert into "Quotations" (id) values (2)`);
     assert.equal(await sql(`select
@@ -81,6 +82,27 @@ test("public offers migration, grants, expiry, matching, and concurrent retries 
     assert.equal(await sql(`select "companyId" from "Offers" where id = '00000000-0000-4000-8000-000000000006'`), "44");
     await assert.rejects(sql(anotherCompanyOffer.replace('submit_company_offer(44,', 'submit_company_offer(42,')), /Submission ID already used/);
     await assert.rejects(sql(offer("00000000-0000-4000-8000-000000000007", 3).replace('submit_company_offer(42,', 'submit_company_offer(43,')), /Unable to submit/);
+    const linkHash = 'a'.repeat(64);
+    await sql(`insert into "QuotationOfferLinks" ("tokenHash", "quotationId", "companyId", "emailAddress", "expiresAt")
+        values ('${linkHash}', 3, 44, 'carrier@example.com', now() + interval '1 day')`);
+    const linked = (id) => `set role service_role; select submit_linked_company_offer('${linkHash}', 'Caddy', 'FR', '01', 1, 8, 100, 'EUR', '', '${id}'::uuid)`;
+    const linkedId = '00000000-0000-4000-8000-000000000010';
+    assert.equal(await sql(linked(linkedId)), linkedId);
+    assert.equal(await sql(linked(linkedId)), linkedId);
+    assert.equal(await sql(`select "companyId" from "Offers" where id = '${linkedId}'`), '44');
+    await sql(linked('00000000-0000-4000-8000-000000000011'));
+    await sql(`update "Quotations" set "offersStatus" = 'closed' where id = 3`);
+    await assert.rejects(sql(linked('00000000-0000-4000-8000-000000000012')), /no longer accepting offers/);
+    await sql(`update "Quotations" set "offersStatus" = 'open' where id = 3;
+        update "QuotationOfferLinks" set "revokedAt" = now() where "tokenHash" = '${linkHash}'`);
+    await assert.rejects(sql(linked('00000000-0000-4000-8000-000000000012')), /expired/);
+    await sql(`update "QuotationOfferLinks" set "revokedAt" = null, "expiresAt" = now() - interval '1 second' where "tokenHash" = '${linkHash}'`);
+    await assert.rejects(sql(linked('00000000-0000-4000-8000-000000000012')), /expired/);
+    await assert.rejects(sql(linked(linkedId).replace(linkHash, 'b'.repeat(64))), /unavailable/);
+    for (const role of ['anon', 'authenticated']) {
+        await assert.rejects(sql(`set role ${role}; select * from "QuotationOfferLinks"`), /permission denied/);
+        await assert.rejects(sql(linked(linkedId).replace('set role service_role', `set role ${role}`)), /permission denied/);
+    }
     await sql(`delete from "Companies" where id = 42`);
     assert.equal(await sql(`select "companyId" is null and "emailAddress" = 'carrier@example.com' from "Offers" where id = '${id}'`), "t");
     await assert.rejects(sql(`delete from "Quotations" where id = 2`), /foreign key constraint/);

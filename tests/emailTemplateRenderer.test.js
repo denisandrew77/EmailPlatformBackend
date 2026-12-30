@@ -15,7 +15,7 @@ test("quotation emails omit the quote form button and link", () => {
 });
 
 test("quotation emails show the private offer button only for a supplied private link", () => {
-    const url = 'https://quote.byexpressautomation.com/#token=header.payload.signature';
+    const url = 'https://quote.byexpressautomation.com/#' + 'A'.repeat(32);
     const email = renderEmailTemplate({ to: 'carrier@example.com', template: 'quotationRequest', templateData: { loadOrder: 10092, goods: [], offerUrl: url } });
     assert.match(email.html, /Make an offer/);
     assert.ok(email.html.includes(`href="${url}"`));

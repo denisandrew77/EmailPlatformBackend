@@ -64,7 +64,7 @@ const getOfferUrl = (data) => {
   const url = new URL(data.offerUrl);
   const expected = new URL(process.env.OFFER_FORM_URL || "https://quote.byexpressautomation.com");
   if (url.protocol !== "https:" || url.origin !== expected.origin || url.username || url.password
-    || !new URLSearchParams(url.hash.slice(1)).get("token")) throw new Error("Invalid private quotation link");
+    || !/^[A-Za-z0-9_-]{32}$/.test(url.hash.slice(1))) throw new Error("Invalid private quotation link");
   return url.toString();
 };
 
@@ -123,6 +123,10 @@ export const buildQuotationRequestEmail = (data) => {
   <head>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <style>
+      .offer-cta { transition:background-color .15s ease, box-shadow .15s ease, transform .15s ease; }
+      .offer-cta:hover { background-color:#adddff !important; color:#0b2a5b !important; box-shadow:0 3px 8px #0b2a5b24; }
+      .offer-cta:focus { outline:2px solid #3475a7; outline-offset:3px; }
+      .offer-cta:active { background-color:#90ccf3 !important; box-shadow:inset 0 2px 4px #0b2a5b30; transform:translateY(1px); }
       @media only screen and (max-width:600px) {
         .intro-copy, .intro-action { display:block !important; width:100% !important; }
         .intro-action { padding:16px 0 0 !important; text-align:left !important; }
@@ -151,7 +155,7 @@ export const buildQuotationRequestEmail = (data) => {
             </td>
             ${offerUrl ? `<td class="intro-action" align="right" style="width:180px; padding-left:20px; vertical-align:middle;">
               <table role="presentation" cellspacing="0" cellpadding="0"><tr><td bgcolor="#c7e8ff" style="background:#c7e8ff; border-radius:12px; mso-padding-alt:12px 20px;">
-                <a href="${escapeHtml(offerUrl)}" style="display:inline-block; padding:12px 20px; border-radius:12px; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif; font-size:15px; line-height:20px; font-weight:500; color:#12365b; text-decoration:none; white-space:nowrap;">Make an offer <span aria-hidden="true" style="margin-left:10px;">&#8599;</span></a>
+                <a class="offer-cta" href="${escapeHtml(offerUrl)}" style="display:inline-block; padding:12px 20px; border-radius:12px; background-color:#c7e8ff; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif; font-size:15px; line-height:20px; font-weight:500; color:#12365b; text-decoration:none; white-space:nowrap;">Make an offer <span aria-hidden="true" style="margin-left:10px;">&#8599;</span></a>
               </td></tr></table>
             </td>` : ""}</tr>
           </table>

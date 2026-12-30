@@ -5,13 +5,12 @@ import jwt from "jsonwebtoken";
 process.env.SUPABASE_URL = "https://database.example.test";
 process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role-key";
 process.env.ACCESS_TOKEN_SECRET = "test-campaign-secret";
-process.env.QUOTE_LINK_SECRET = "private-campaign-secret-at-least-32-bytes";
 process.env.AWS_REGION = "eu-west-1";
 process.env.SQS_EMAIL_QUEUE_URL = "https://sqs.example.test/email";
 
 const { dbRouter } = await import("../endpoints/dbService.js");
 const { sqsClient } = await import("../aws/awsClients.js");
-const { verifyQuotationOfferToken } = await import("../offers/links.js");
+const { hashQuotationOfferCode } = await import("../offers/links.js");
 const handler = dbRouter.stack.find(
     (layer) => layer.route?.path === "/queueCompanyEmailCampaign",
 ).route.stack[0].handle;
@@ -19,13 +18,18 @@ const handler = dbRouter.stack.find(
 const invoke = async (t, body, companies = []) => {
     const queries = [];
     const jobs = [];
-    t.mock.method(globalThis, "fetch", async (input) => {
+    const linkRecords = [];
+    t.mock.method(globalThis, "fetch", async (input, options) => {
         const url = new URL(typeof input === "string" ? input : input.url);
         assert.equal(url.hostname, "database.example.test");
         if (url.pathname === "/rest/v1/Users") {
             return Response.json({ id: 1, userName: "admin", adminRole: true });
         }
         if (url.pathname === "/rest/v1/Quotations") return Response.json({ id: 10092, offersStatus: "open", offersCloseAt: "2099-01-01T00:00:00Z" });
+        if (url.pathname === '/rest/v1/QuotationOfferLinks') {
+            linkRecords.push(...JSON.parse(options.body));
+            return new Response(null, { status: 201 });
+        }
         assert.equal(url.pathname, "/rest/v1/Companies");
         queries.push(url.searchParams);
         return Response.json(companies);
@@ -56,7 +60,7 @@ const invoke = async (t, body, companies = []) => {
         protocol: "https",
         get() { return "app.example.test"; },
     }, response);
-    return { response, queries, jobs };
+    return { response, queries, jobs, linkRecords };
 };
 
 for (const [name, body] of [
@@ -77,7 +81,7 @@ for (const [name, body] of [
 for (const category of ["threeTonnCategory", "sevenTonnCategory", "caddyCategory"]) {
     test(`filters by ${category} and subscription status before queueing`, async (t) => {
         const company = { id: 1, name: "Carrier", emailAddress: "carrier@example.test", [category]: true };
-        const { response, queries, jobs } = await invoke(t, { [category]: true }, [company]);
+        const { response, queries, jobs, linkRecords } = await invoke(t, { [category]: true }, [company]);
         assert.equal(response.code, 200);
         assert.equal(response.body.count, 1);
         assert.equal(queries[0].get(category), "eq.true");
@@ -85,7 +89,7 @@ for (const category of ["threeTonnCategory", "sevenTonnCategory", "caddyCategory
         assert.deepEqual(jobs.map((job) => job.to), [company.emailAddress]);
         assert.equal(jobs[0].template, "quotationRequest");
         const privateUrl = new URL(jobs[0].templateData.offerUrl);
-        const claims = verifyQuotationOfferToken(new URLSearchParams(privateUrl.hash.slice(1)).get('token'));
+        const claims = linkRecords.find(row => row.tokenHash === hashQuotationOfferCode(privateUrl.hash.slice(1)));
         assert.equal(privateUrl.search, '');
         assert.equal(claims.companyId, company.id);
         assert.equal(claims.quotationId, 10092);

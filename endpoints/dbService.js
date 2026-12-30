@@ -6,7 +6,7 @@ import { sendEmail } from "../services/emailSenderService.js";
 import { hashPassword, isPasswordHash, verifyPassword } from "../services/passwordService.js";
 import { quotationScheduleError } from "../services/quotationSchedule.js";
 import { getEmailAllowance, validateAllowance } from "../services/emailAllowanceService.js";
-import { createQuotationOfferLink } from "../offers/links.js";
+import { createQuotationOfferLinks } from "../offers/links.js";
 import { createInternalOffersRouter } from "./offers.js";
 import {
     buildUncategorizedCompanyEmailJobs,
@@ -1067,9 +1067,10 @@ dbRouter.post("/queueCompanyEmailCampaign", async (req, res) => {
 
     console.log("Queue campaign observations present:", Boolean(String(observations ?? templateData.observations ?? "").trim()));
 
-    const jobs = companies
-        .filter((company) => company.emailAddress)
-        .map((company) => ({
+    const recipients = companies.filter((company) => company.emailAddress);
+    const privateLinks = offerQuotation ? await createQuotationOfferLinks(supabase, offerQuotation, recipients) : [];
+    const jobs = recipients
+        .map((company, index) => ({
             to: company.emailAddress,
             subject,
             text,
@@ -1080,7 +1081,7 @@ dbRouter.post("/queueCompanyEmailCampaign", async (req, res) => {
                 observations: observations ?? templateData.observations ?? "",
                 unsubscribeUrl: createUnsubscribeUrl(req, company),
                 company,
-                offerUrl: offerQuotation ? createQuotationOfferLink(offerQuotation, company) : undefined,
+                offerUrl: privateLinks[index],
             },
             metadata: {
                 companyId: company.id,

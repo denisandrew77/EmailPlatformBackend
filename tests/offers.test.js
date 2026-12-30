@@ -9,13 +9,12 @@ import { createPublicOffersRouter } from "../endpoints/offers.js";
 process.env.SUPABASE_URL = "https://offers-auth.example.test";
 process.env.SUPABASE_SERVICE_ROLE_KEY = "test-key";
 process.env.ACCESS_TOKEN_SECRET = "offers-test-only-secret";
-process.env.QUOTE_LINK_SECRET = "private-offer-test-secret-at-least-32-bytes";
 const { dbRouter } = await import("../endpoints/dbService.js");
 const { supabase } = await import("../SupabaseClient/supabaseClient.js");
 
-const { createQuotationOfferLink } = await import("../offers/links.js");
-const privateUrl = createQuotationOfferLink({ id: 10092, offersStatus: "open", offersCloseAt: "2099-01-01T00:00:00Z" }, { id: 42, emailAddress: "carrier@example.com" });
-const token = new URLSearchParams(new URL(privateUrl).hash.slice(1)).get("token");
+const { hashQuotationOfferCode } = await import("../offers/links.js");
+const token = 'A'.repeat(32);
+const tokenHash = hashQuotationOfferCode(token);
 const valid = {
     token, vehicleType: "Caddy",
     country: "fr", postalCode: "01", timeToLoading: "1.50", transitTime: 8, price: "1250.25",
@@ -24,7 +23,7 @@ const valid = {
 
 async function setup(t) {
     const calls = [];
-    const state = { rpcError: null, databaseError: null, offersStatus: "open", companyEmail: "carrier@example.com" };
+    const state = { rpcError: null, databaseError: null, offersStatus: "open", companyEmail: "carrier@example.com", linkExpires: "2099-01-01T00:00:00Z", revokedAt: null };
     t.mock.method(supabase, "rpc", async (name, args) => {
         calls.push({ name, args });
         return { data: args.p_submission_id, error: state.rpcError };
@@ -36,12 +35,16 @@ async function setup(t) {
             select() { return this; },
             eq(key, value) { query.filter[key] = value; return this; },
             update(value) { query.update = value; return this; },
+            async insert(value) { query.insert = value; return { error: state.databaseError }; },
             order() { return this; },
             async range(start, end) {
                 query.range = [start, end];
                 return { data: [{ id: valid.submissionId, identityVerified: false }], count: 51, error: state.databaseError };
             },
             async maybeSingle() {
+                if (table === "QuotationOfferLinks") return { data: query.filter.tokenHash === tokenHash ? {
+                    tokenHash, quotationId: 10092, companyId: 42, emailAddress: 'carrier@example.com', expiresAt: state.linkExpires, revokedAt: state.revokedAt,
+                } : null, error: state.databaseError };
                 if (table === "Companies") return { data: { id: query.filter.id, emailAddress: state.companyEmail }, error: state.databaseError };
                 if (table === "Users") return { data: { id: query.filter.id, adminRole: query.filter.id === 1 }, error: null };
                 return { data: { id: query.filter.id, offersStatus: state.offersStatus, offersCloseAt: "2099-01-01T00:00:00Z", ...query.update }, error: state.databaseError };
@@ -70,9 +73,8 @@ test("public form normalizes input, defaults EUR, and returns only a receipt wit
     assert.equal(response.status, 201);
     assert.equal(response.headers.get("cache-control"), "no-store");
     assert.deepEqual(await response.json(), { submitted: true, offerId: valid.submissionId });
-    assert.deepEqual(calls, [{ table: "Companies", filter: { id: 42 } }, { name: "submit_company_offer", args: {
-        p_company_id: 42,
-        p_quotation_id: 10092, p_email_address: "carrier@example.com", p_vehicle_type: "Caddy",
+    assert.deepEqual(calls, [{ table: "QuotationOfferLinks", filter: { tokenHash } }, { table: "Companies", filter: { id: 42 } }, { name: "submit_linked_company_offer", args: {
+        p_link_hash: tokenHash, p_vehicle_type: "Caddy",
         p_country: "FR", p_postal_code: "01", p_time_to_loading: 1.5, p_transit_time: 8,
         p_price: 1250.25, p_currency: "EUR", p_observations: "Available today", p_submission_id: valid.submissionId,
     } }]);
@@ -131,15 +133,13 @@ test("private context reveals only the quote and closing time; closed quotes are
 
 test("tampered links, account JWTs and email-only requests cannot submit offers", async t => {
     const { post, calls, state } = await setup(t);
-    const parts = token.split('.');
-    parts[1] = Buffer.from(JSON.stringify({ quotationId: 999, companyId: 43 })).toString('base64url');
-    assert.equal((await post({ ...valid, token: parts.join('.') })).status, 404);
-    assert.equal((await post({ ...valid, token: jwt.sign({ id: 1 }, process.env.ACCESS_TOKEN_SECRET) })).status, 404);
+    assert.equal((await post({ ...valid, token: 'B'.repeat(32) })).status, 404);
+    assert.equal((await post({ ...valid, token: jwt.sign({ id: 1 }, process.env.ACCESS_TOKEN_SECRET) })).status, 400);
     const { token: ignored, ...legacy } = valid;
     assert.equal((await post({ ...legacy, quotationId: 10092, emailAddress: 'carrier@example.com' })).status, 400);
     state.companyEmail = 'changed@example.com';
     assert.equal((await post()).status, 404);
-    assert(!calls.some(call => call.name === 'submit_company_offer'));
+    assert(!calls.some(call => call.name === 'submit_linked_company_offer'));
 });
 
 test("only administrators can issue a private link for a chosen company", async t => {
@@ -153,7 +153,17 @@ test("only administrators can issue a private link for a chosen company", async 
     assert.equal(response.status, 201);
     const { url } = await response.json();
     assert.equal(new URL(url).search, '');
-    assert.ok(new URLSearchParams(new URL(url).hash.slice(1)).get('token'));
+    assert.match(new URL(url).hash.slice(1), /^[A-Za-z0-9_-]{32}$/);
+});
+
+test("expired and revoked stored codes are rejected before reaching the submission RPC", async t => {
+    const { post, state, calls } = await setup(t);
+    state.linkExpires = '2020-01-01T00:00:00Z';
+    assert.equal((await post()).status, 410);
+    state.linkExpires = '2099-01-01T00:00:00Z';
+    state.revokedAt = new Date().toISOString();
+    assert.equal((await post()).status, 410);
+    assert(!calls.some(call => call.name === 'submit_linked_company_offer'));
 });
 
 test("public route enforces JSON parsing and the 16 KB limit", async t => {
