@@ -1421,33 +1421,66 @@ dbRouter.put("/api/v1/internal/email-allowance", async (req, res) => {
     }
 });
 
-dbRouter.get("/getAllQuotations", requireAuthenticatedUser, requireInternalUser, async (req, res) => {
-    const { data: quotations, error: quotationsError } = await supabase
+dbRouter.get("/api/v1/internal/quotations", requireAuthenticatedUser, requireInternalUser, async (req, res) => {
+    const { before, search = "" } = req.query;
+    if ((before !== undefined && (typeof before !== "string" || !/^[1-9]\d*$/.test(before) || !Number.isSafeInteger(Number(before))))
+        || typeof search !== "string" || search.length > 100) {
+        return res.status(400).json({ error: "Invalid quotation history filters" });
+    }
+
+    const pageSize = 15;
+    let query = supabase
         .from("Quotations")
         .select("*")
-        .order("id", { ascending: true });
+        .order("id", { ascending: false })
+        .limit(pageSize + 1);
+    if (before) query = query.lt("id", Number(before));
+    const term = search.trim();
+    if (term) {
+        // Quote the PostgREST value so commas/parentheses cannot change filter structure.
+        const pattern = JSON.stringify(`%${term.replace(/[\\%_]/g, "\\$&")}%`);
+        const filters = ["senderCity", "receiverCity", "senderPostalCode", "receiverPostalCode"]
+            .map(column => `${column}.ilike.${pattern}`);
+        if (/^\d+$/.test(term) && Number(term) <= 2147483647) filters.push(`id.eq.${Number(term)}`);
+        query = query.or(filters.join(","));
+    }
+    const { data: rows, error: quotationsError } = await query;
 
     if (quotationsError) {
-        return res.status(500).json({ error: quotationsError.message });
+        console.error("Unable to load quotation history", quotationsError);
+        return res.status(500).json({ error: "Unable to load quotations" });
     }
+
+    const quotations = rows.slice(0, pageSize);
+    const hasMore = rows.length > pageSize;
+    if (!quotations.length) return res.json({ items: [], hasMore: false, nextBefore: null });
 
     const { data: goods, error: goodsError } = await supabase
         .from("Goods")
-        .select("*");
+        .select("*")
+        .in("quotationNumber", quotations.map(quotation => quotation.id));
 
     if (goodsError) {
-        return res.status(500).json({ error: goodsError.message });
+        console.error("Unable to load quotation goods", goodsError);
+        return res.status(500).json({ error: "Unable to load quotations" });
     }
 
-    const { data: users, error: usersError } = await supabase
+    const userIds = [...new Set(quotations.map(quotation => quotation.userId).filter(id => id != null))];
+    const { data: users, error: usersError } = userIds.length ? await supabase
         .from("Users")
-        .select("id, userName");
+        .select("id, userName")
+        .in("id", userIds) : { data: [], error: null };
 
     if (usersError) {
-        return res.status(500).json({ error: usersError.message });
+        console.error("Unable to load quotation users", usersError);
+        return res.status(500).json({ error: "Unable to load quotations" });
     }
 
-    res.json(quotations.map((quotation) => toQuotationResponse(quotation, goods, users)));
+    res.json({
+        items: quotations.map(quotation => toQuotationResponse(quotation, goods, users)),
+        hasMore,
+        nextBefore: hasMore ? quotations.at(-1).id : null,
+    });
 });
 
 dbRouter.get("/getLastNumber", requireAuthenticatedUser, requireInternalUser, async (req, res) => {
