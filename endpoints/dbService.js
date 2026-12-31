@@ -7,6 +7,7 @@ import { hashPassword, isPasswordHash, verifyPassword } from "../services/passwo
 import { quotationScheduleError } from "../services/quotationSchedule.js";
 import { getEmailAllowance, validateAllowance } from "../services/emailAllowanceService.js";
 import { createQuotationOfferLinks } from "../offers/links.js";
+import { companyDetailValues } from "../services/companyDetails.js";
 import { createInternalOffersRouter } from "./offers.js";
 import {
     buildUncategorizedCompanyEmailJobs,
@@ -838,7 +839,7 @@ dbRouter.get("/getAllCompanies", async (req, res) => {
 
     const offset = Math.max(Number.parseInt(req.query.offset, 10) || 0, 0);
     const search = String(req.query.search ?? "").trim().slice(0, 200);
-    const { data, error } = await supabase.rpc("get_company_directory", {
+    const { data, error } = await supabase.rpc("get_company_directory_details", {
         p_search: search,
         p_three_tonn: req.query.threeTonnCategory === "true" || req.query.caddyCategory === "true",
         p_seven_tonn: req.query.sevenTonnCategory === "true",
@@ -863,6 +864,8 @@ dbRouter.get("/getAllCompanies", async (req, res) => {
 
 dbRouter.post("/addCompany", async (req, res) => {
     if (!(await requireAdmin(req, res))) return;
+    const details = companyDetailValues(req.body);
+    if (!details) return res.status(400).json({ error: 'Contact person must be text up to 255 characters and address up to 1,000 characters.' });
 
     const {
         name,
@@ -893,6 +896,8 @@ dbRouter.post("/addCompany", async (req, res) => {
             country,
             fiscalCode,
             emailAddress,
+            contactPerson: details.contactPerson ?? '',
+            address: details.address ?? '',
             phoneNumber: String(phoneNumber).trim(),
             password: normalizedPassword ? hashPassword(normalizedPassword) : null,
             threeTonnCategory: threeTonnCategory === true || caddyCategory === true,
@@ -909,6 +914,8 @@ dbRouter.post("/addCompany", async (req, res) => {
 
 dbRouter.post("/editCompany", async (req, res) => {
     if (!(await requireAdmin(req, res))) return;
+    const details = companyDetailValues(req.body);
+    if (!details) return res.status(400).json({ error: 'Contact person must be text up to 255 characters and address up to 1,000 characters.' });
 
     const {
         id,
@@ -934,6 +941,7 @@ dbRouter.post("/editCompany", async (req, res) => {
     }
 
     const updates = {
+        ...details,
         name,
         country,
         fiscalCode,

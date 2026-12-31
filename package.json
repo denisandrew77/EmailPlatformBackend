@@ -22,12 +22,14 @@
     "@supabase/supabase-js": "^2.108.0",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
+    "countries-list": "3.1.1",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
     "express-rate-limit": "^8.7.1",
     "jsonwebtoken": "^9.0.3",
     "luxon": "^3.7.2",
     "morgan": "^1.11.0",
+    "read-excel-file": "9.3.35",
     "zod": "^4.6.7"
   },
   "devDependencies": {

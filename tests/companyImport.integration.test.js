@@ -11,7 +11,7 @@ test('company import is read-only in preview, insert-only, atomic, concurrent-sa
     assert(['localhost', '127.0.0.1'].includes(url.hostname));
     assert.equal(url.pathname, '/offers_test', 'Only disposable local offers_test may be reset');
     const sql = async statement => (await run('psql', [testUrl, '-X', '-qAt', '-v', 'ON_ERROR_STOP=1', '-c', statement])).stdout.trim();
-    const row = { rowNumber: 2, name: "Carrier's name", emailAddress: 'NEW@EXAMPLE.COM', country: 'FR', fiscalCode: 'FR001234567890123456789' };
+    const row = { rowNumber: 2, name: "Carrier's name", emailAddress: 'NEW@EXAMPLE.COM', country: 'HU', fiscalCode: 'HU001234567890123456789', contactPerson: 'László Ábel', address: 'VÁSÁRHELYI ÚT 59/A 5900 OROSHÁZA' };
     const rpc = (rows, commit) => `select public.import_companies_from_excel('${JSON.stringify(rows).replace(/'/g, "''")}'::jsonb, ${commit})`;
     await sql(`drop schema public cascade; create schema public;
         do $$ begin
@@ -31,6 +31,9 @@ test('company import is read-only in preview, insert-only, atomic, concurrent-sa
           values ('Existing carrier','RO',' Old@Example.com ','OLD','existing-hash',true,true);
     `);
     await sql(await readFile(new URL('../migrations/032_company_excel_import.sql', import.meta.url), 'utf8'));
+    await sql(await readFile(new URL('../migrations/022_company_directory_none_category.sql', import.meta.url), 'utf8'));
+    await sql(await readFile(new URL('../migrations/033_company_contact_details.sql', import.meta.url), 'utf8'));
+    await sql(await readFile(new URL('../migrations/034_company_import_category.sql', import.meta.url), 'utf8'));
     const existing = await sql(`select row_to_json(c) from "Companies" c where id=1`);
     const rows = [row, { ...row, rowNumber: 3, emailAddress: 'old@example.com', name: 'Do not overwrite' },
         { ...row, rowNumber: 4, emailAddress: 'new@example.com' }];
@@ -44,6 +47,8 @@ test('company import is read-only in preview, insert-only, atomic, concurrent-sa
     assert.equal(await sql(`select row_to_json(c) from "Companies" c where id=1`), existing);
     const imported = JSON.parse(await sql(`select row_to_json(c) from "Companies" c where "emailAddress"='new@example.com'`));
     assert.equal(imported.fiscalCode, row.fiscalCode);
+    assert.equal(imported.contactPerson, row.contactPerson);
+    assert.equal(imported.address, row.address);
     assert.equal(imported.password, null);
     assert.equal(imported.phoneNumber, '');
     assert.equal(imported.caddyCategory, false);
@@ -58,5 +63,34 @@ test('company import is read-only in preview, insert-only, atomic, concurrent-sa
     const results = await Promise.all([sql(rpc(concurrent, true)), sql(rpc(concurrent, true))]);
     assert.equal(results.map(JSON.parse).reduce((sum, item) => sum + item.createdCount, 0), 2);
     assert.equal(await sql(`select count(*) from "Companies" where "emailAddress" like 'race%@example.com'`), '2');
-    for (const role of ['anon', 'authenticated']) await assert.rejects(sql(`set role ${role}; ${rpc([row], true)}`), /permission denied/);
+    for (const search of [row.contactPerson, 'OROSHÁZA']) {
+        const found = JSON.parse(await sql(`select json_agg(t) from public.get_company_directory_details('${search}',false,false,false,30,0,false) t`));
+        assert.ok(found.some(company => company.emailAddress === 'new@example.com' && company.address === row.address));
+    }
+    const legacy = { ...row, emailAddress: 'legacy@example.com' };
+    delete legacy.contactPerson; delete legacy.address;
+    await sql(rpc([legacy], true));
+    assert.equal(await sql(`select "contactPerson" = '' and address = '' from "Companies" where "emailAddress"='legacy@example.com'`), 't');
+    assert.equal(await sql(`select count(*) from public.get_company_directory('',false,false,false,30,0,false)`), '5');
+    const categoryRpc = (rows, category) => `select public.import_companies_from_excel_category('${JSON.stringify(rows).replace(/'/g, "''")}'::jsonb, '${category}')`;
+    for (const category of ['threeTonnCategory', 'sevenTonnCategory', 'none']) {
+        const company = { ...row, emailAddress: `${category.toLowerCase()}@example.com` };
+        assert.equal(JSON.parse(await sql(`set role service_role; ${categoryRpc([company], category)}`)).createdCount, 1);
+        const flags = JSON.parse(await sql(`select json_build_array("threeTonnCategory", "sevenTonnCategory", "caddyCategory") from "Companies" where "emailAddress"='${company.emailAddress}'`));
+        assert.deepEqual(flags, [category === 'threeTonnCategory', category === 'sevenTonnCategory', category === 'threeTonnCategory']);
+    }
+    await sql(categoryRpc([{ ...row, emailAddress: 'old@example.com' }], 'sevenTonnCategory'));
+    assert.equal(await sql(`select row_to_json(c) from "Companies" c where id=1`), existing, 'Category import cannot reassign existing companies');
+    await assert.rejects(sql(categoryRpc([row], 'invalid')), /Invalid import rows/);
+    await assert.rejects(sql(categoryRpc([{ ...row, emailAddress: 'new-atomic@example.com' }, { ...row, emailAddress: 'bad' }], 'threeTonnCategory')), /Invalid company fields/);
+    assert.equal(await sql(`select count(*) from "Companies" where "emailAddress"='new-atomic@example.com'`), '0');
+    const categoryResults = await Promise.all([sql(categoryRpc([{ ...row, emailAddress: 'category-race@example.com' }], 'threeTonnCategory')), sql(categoryRpc([{ ...row, emailAddress: 'category-race@example.com' }], 'threeTonnCategory'))]);
+    assert.equal(categoryResults.map(JSON.parse).reduce((sum, item) => sum + item.createdCount, 0), 1);
+    await sql(await readFile(new URL('../migrations/033_company_contact_details.sql', import.meta.url), 'utf8'));
+    assert.equal(await sql(`select address from "Companies" where "emailAddress"='new@example.com'`), row.address);
+    for (const role of ['anon', 'authenticated']) {
+        await assert.rejects(sql(`set role ${role}; ${rpc([row], true)}`), /permission denied/);
+        await assert.rejects(sql(`set role ${role}; ${categoryRpc([row], 'threeTonnCategory')}`), /permission denied/);
+        await assert.rejects(sql(`set role ${role}; select * from public.get_company_directory_details('',false,false,false,30,0,false)`), /permission denied/);
+    }
 });
