@@ -84,8 +84,12 @@ for (const category of ["threeTonnCategory", "sevenTonnCategory", "caddyCategory
         const { response, queries, jobs, linkRecords } = await invoke(t, { [category]: true }, [company]);
         assert.equal(response.code, 200);
         assert.equal(response.body.count, 1);
-        assert.equal(queries[0].get(category), "eq.true");
-        assert.deepEqual(queries[0].getAll("or"), ["(unsubscribed.is.false,unsubscribed.is.null)"]);
+        if (category === "sevenTonnCategory") {
+            assert.equal(queries[0].get(category), "eq.true");
+            assert.deepEqual(queries[0].getAll("or"), ["(unsubscribed.is.false,unsubscribed.is.null)"]);
+        } else {
+            assert.deepEqual(queries[0].getAll("or"), ["(unsubscribed.is.false,unsubscribed.is.null)", "(threeTonnCategory.eq.true,caddyCategory.eq.true)"]);
+        }
         assert.deepEqual(jobs.map((job) => job.to), [company.emailAddress]);
         assert.equal(jobs[0].template, "quotationRequest");
         const privateUrl = new URL(jobs[0].templateData.offerUrl);
@@ -116,7 +120,7 @@ test("multiple categories remain required alongside subscription and explicit ID
 test("explicit IDs cannot bypass a single selected category", async (t) => {
     const { queries } = await invoke(t, { companyIds: [1], caddyCategory: true });
     assert.equal(queries[0].get("id"), "in.(1)");
-    assert.equal(queries[0].get("caddyCategory"), "eq.true");
+    assert.deepEqual(queries[0].getAll("or"), ["(unsubscribed.is.false,unsubscribed.is.null)", "(threeTonnCategory.eq.true,caddyCategory.eq.true)"]);
 });
 
 test("invalid quotation schedule is rejected before querying or queueing", async (t) => {

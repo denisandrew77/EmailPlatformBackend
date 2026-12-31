@@ -8,8 +8,9 @@ Each offer has a UUID reference. A company can submit multiple offers to the sam
 2. Apply **`migrations/028_private_company_offers.sql`**. This adds the company-bound submission function and retains all existing offers. It does not impose a one-offer limit.
 3. Apply **`migrations/029_short_quotation_offer_links.sql`** after 028. It adds the private-link table and the function that rechecks stored links while submitting. No offer data is deleted. `QUOTE_LINK_SECRET` is no longer used for this link format and can be removed after deployment.
 4. Apply **`migrations/030_offer_postal_code_length.sql`** to allow postal codes of 2–6 characters. Existing two-digit values remain valid.
-5. Set `OFFER_FORM_URL=https://quote.byexpressautomation.com` on the API and email worker, or use that default. An HTTPS origin without credentials is required.
-6. Deploy the backend API, email worker template, OffersPage and main frontend together. Old `?quote=...&email=...` links and the earlier long `#token=...` signed links are no longer accepted. Issue new short links for testing. Drain old queued template jobs before upgrading the worker, or requeue them with fresh short links. Old quotation jobs without a private URL omit the button; they cannot produce an unsigned fallback.
+5. Apply **`migrations/031_merge_caddy_box.sql`** for the unified Caddy / 3.5T Box category. Read `MERGE_CADDY_BOX.md` and run the read-only preview first.
+6. Set `OFFER_FORM_URL=https://quote.byexpressautomation.com` on the API and email worker, or use that default. An HTTPS origin without credentials is required.
+7. Deploy the backend API, email worker template, OffersPage and main frontend together. Old `?quote=...&email=...` links and the earlier long `#token=...` signed links are no longer accepted. Issue new short links for testing. Drain old queued template jobs before upgrading the worker, or requeue them with fresh short links. Old quotation jobs without a private URL omit the button; they cannot produce an unsigned fallback.
 
 No production deployment, environment-key configuration, email send or database migration is performed by the source changes themselves.
 

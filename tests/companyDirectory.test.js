@@ -40,7 +40,7 @@ test("company directory passes the None category alongside other filters", async
         hasMore: false,
     });
     assert.deepEqual(calls, [{
-        p_search: "No category", p_three_tonn: false, p_seven_tonn: false,
+        p_search: "No category", p_three_tonn: true, p_seven_tonn: false,
         p_caddy: true, p_none: true, p_limit: 30, p_offset: 0,
     }]);
 });

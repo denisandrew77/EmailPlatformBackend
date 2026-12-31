@@ -183,16 +183,12 @@ dbRouter.use(createInternalOffersRouter({
 const quotationCategoriesToTypeList = (quotation) => {
     const categories = [];
 
-    if (quotation.threeTonnCategory) {
-        categories.push("3.5T");
+    if (quotation.threeTonnCategory || quotation.caddyCategory) {
+        categories.push("Caddy / 3.5T Box");
     }
 
     if (quotation.sevenTonnCategory) {
         categories.push("7.5T Truck - 24T Truck");
-    }
-
-    if (quotation.caddyCategory) {
-        categories.push("Caddy");
     }
 
     return categories;
@@ -237,13 +233,13 @@ const normalizeAdminRole = (adminRole) => {
     return adminRole === true || adminRole === "true" || adminRole === "Admin";
 };
 
-const vehicleCategories = new Set(["Caddy", "3.5T Box", "3.5T CurtainSide", "7.5T Truck - 24T Truck"]);
+const vehicleCategories = new Set(["Caddy / 3.5T Box", "3.5T CurtainSide", "7.5T Truck - 24T Truck"]);
 
-const normalizeVehicleCategory = (category) => {
+export const normalizeVehicleCategory = (category) => {
     const normalizedCategory = String(category ?? "").trim();
 
-    if (normalizedCategory === "3.5T") {
-        return "3.5T Box";
+    if (["Caddy", "3.5T", "3.5T Box"].includes(normalizedCategory)) {
+        return "Caddy / 3.5T Box";
     }
 
     return normalizedCategory;
@@ -362,7 +358,7 @@ const toAvailabilityMapResponse = (availability, companiesById = new Map()) => (
     city: availability.city,
     latitude: Number(availability.latitude),
     longitude: Number(availability.longitude),
-    vehicleCategory: availability.vehicleCategory,
+    vehicleCategory: normalizeVehicleCategory(availability.vehicleCategory),
     quantity: availability.quantity,
     notes: availability.notes,
     availableDate: availability.availableDate,
@@ -565,8 +561,8 @@ dbRouter.post("/api/v1/external/register", async (req, res) => {
     const password = String(req.body.password ?? "");
     const companyName = String(req.body.companyName ?? "").trim();
     const phoneNumber = String(req.body.phoneNumber ?? "").trim();
-    const caddyCategory = req.body.caddyCategory === true;
-    const threeTonnCategory = req.body.threeTonnCategory === true;
+    const caddyCategory = req.body.caddyCategory === true || req.body.threeTonnCategory === true;
+    const threeTonnCategory = caddyCategory;
     const sevenTonnCategory = req.body.sevenTonnCategory === true;
 
     if (!process.env.ACCESS_TOKEN_SECRET) {
@@ -844,9 +840,9 @@ dbRouter.get("/getAllCompanies", async (req, res) => {
     const search = String(req.query.search ?? "").trim().slice(0, 200);
     const { data, error } = await supabase.rpc("get_company_directory", {
         p_search: search,
-        p_three_tonn: req.query.threeTonnCategory === "true",
+        p_three_tonn: req.query.threeTonnCategory === "true" || req.query.caddyCategory === "true",
         p_seven_tonn: req.query.sevenTonnCategory === "true",
-        p_caddy: req.query.caddyCategory === "true",
+        p_caddy: req.query.threeTonnCategory === "true" || req.query.caddyCategory === "true",
         p_none: req.query.noneCategory === "true",
         p_limit: 30,
         p_offset: offset,
@@ -899,9 +895,9 @@ dbRouter.post("/addCompany", async (req, res) => {
             emailAddress,
             phoneNumber: String(phoneNumber).trim(),
             password: normalizedPassword ? hashPassword(normalizedPassword) : null,
-            threeTonnCategory: Boolean(threeTonnCategory),
+            threeTonnCategory: threeTonnCategory === true || caddyCategory === true,
             sevenTonnCategory: Boolean(sevenTonnCategory),
-            caddyCategory: Boolean(caddyCategory),
+            caddyCategory: threeTonnCategory === true || caddyCategory === true,
         });
 
     if (error) {
@@ -943,9 +939,9 @@ dbRouter.post("/editCompany", async (req, res) => {
         fiscalCode,
         emailAddress,
         phoneNumber: String(phoneNumber).trim(),
-        threeTonnCategory: Boolean(threeTonnCategory),
+        threeTonnCategory: threeTonnCategory === true || caddyCategory === true,
         sevenTonnCategory: Boolean(sevenTonnCategory),
-        caddyCategory: Boolean(caddyCategory),
+        caddyCategory: threeTonnCategory === true || caddyCategory === true,
     };
 
     if (normalizedPassword) updates.password = hashPassword(normalizedPassword);
@@ -1017,9 +1013,9 @@ dbRouter.post("/queueCompanyEmailCampaign", async (req, res) => {
     }
 
     const selectedCategoryFilters = [
-        threeTonnCategory === true ? "threeTonnCategory.eq.true" : null,
+        (threeTonnCategory === true || caddyCategory === true) ? "threeTonnCategory.eq.true" : null,
         sevenTonnCategory === true ? "sevenTonnCategory.eq.true" : null,
-        caddyCategory === true ? "caddyCategory.eq.true" : null,
+        (threeTonnCategory === true || caddyCategory === true) ? "caddyCategory.eq.true" : null,
     ].filter(Boolean);
 
     if (!selectedCategoryFilters.length) {
@@ -1358,9 +1354,9 @@ dbRouter.post("/addQuotation", requireAuthenticatedUser, requireInternalUser, as
             receiverCountry,
             receiverDate,
             receiverTime,
-            threeTonnCategory: Boolean(threeTonnCategory),
+            threeTonnCategory: threeTonnCategory === true || caddyCategory === true,
             sevenTonnCategory: Boolean(sevenTonnCategory),
-            caddyCategory: Boolean(caddyCategory),
+            caddyCategory: threeTonnCategory === true || caddyCategory === true,
             observations,
         });
 

@@ -9,7 +9,7 @@ import { createPublicOffersRouter } from "../endpoints/offers.js";
 process.env.SUPABASE_URL = "https://offers-auth.example.test";
 process.env.SUPABASE_SERVICE_ROLE_KEY = "test-key";
 process.env.ACCESS_TOKEN_SECRET = "offers-test-only-secret";
-const { dbRouter } = await import("../endpoints/dbService.js");
+const { dbRouter, normalizeVehicleCategory } = await import("../endpoints/dbService.js");
 const { supabase } = await import("../SupabaseClient/supabaseClient.js");
 
 const { hashQuotationOfferCode } = await import("../offers/links.js");
@@ -20,6 +20,16 @@ const valid = {
     country: "fr", postalCode: "01", timeToLoading: "1.50", transitTime: 8, price: "1250.25",
     observations: "Available today", submissionId: "00000000-0000-4000-8000-000000000001",
 };
+
+test("merged vehicles support new offers and preserve legacy retry payloads", () => {
+    for (const vehicleType of ['Caddy / 3.5T Box', 'Caddy', '3.5T Box']) {
+        assert.equal(publicOfferSchema.parse({ ...valid, vehicleType }).vehicleType, vehicleType);
+        assert.equal(normalizeVehicleCategory(vehicleType), 'Caddy / 3.5T Box');
+    }
+    assert.equal(normalizeVehicleCategory('3.5T'), 'Caddy / 3.5T Box');
+    assert.equal(normalizeVehicleCategory('3.5T CurtainSide'), '3.5T CurtainSide');
+    assert.equal(normalizeVehicleCategory('7.5T Truck - 24T Truck'), '7.5T Truck - 24T Truck');
+});
 
 async function setup(t) {
     const calls = [];
