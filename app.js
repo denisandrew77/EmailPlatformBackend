@@ -10,6 +10,7 @@ import { startEmailWorker } from "./workers/emailWorker.js";
 import { createSmtp2goWebhookRouter } from "./endpoints/smtp2goWebhook.js";
 import { supabase } from "./SupabaseClient/supabaseClient.js";
 import { createPublicOffersRouter } from "./endpoints/offers.js";
+import { createCompanyImportRouter } from "./endpoints/companyImport.js";
 
 dotenv.config();
 
@@ -21,6 +22,7 @@ const assetsPath = fileURLToPath(new URL("./assets", import.meta.url));
 app.use(cors());
 // Parse/rate-limit public submissions before the general JSON body parser.
 app.use(createPublicOffersRouter({ database: supabase }));
+app.use('/api/v1/internal/companies/import', createCompanyImportRouter({ database: supabase, requireAdmin }));
 app.use("/api/rangebuddy", createRangeBuddyRouter({ requireWebAdmin: requireAdmin, database: supabase }));
 app.use(express.json());
 app.use(cookieParser());
