@@ -24,16 +24,19 @@ test('company import is read-only in preview, insert-only, atomic, concurrent-sa
           country text not null, "emailAddress" text not null, "fiscalCode" text not null,
           "phoneNumber" text, password text, "threeTonnCategory" boolean not null default false,
           "sevenTonnCategory" boolean not null default false, "caddyCategory" boolean not null default false,
-          unsubscribed boolean, created_at timestamptz not null default now());
+          unsubscribed boolean, is_test boolean not null default false, created_at timestamptz not null default now());
+        create table "Quotations" (id integer primary key);
+        insert into "Quotations" values (1);
         grant select, insert, update on "Companies" to service_role;
         grant usage, select on all sequences in schema public to service_role;
-        insert into "Companies" (name,country,"emailAddress","fiscalCode",password,unsubscribed,"threeTonnCategory")
-          values ('Existing carrier','RO',' Old@Example.com ','OLD','existing-hash',true,true);
+        insert into "Companies" (name,country,"emailAddress","fiscalCode",password,unsubscribed,"threeTonnCategory",is_test)
+          values ('Existing carrier','RO',' Old@Example.com ','OLD','existing-hash',true,true,true);
     `);
     await sql(await readFile(new URL('../migrations/032_company_excel_import.sql', import.meta.url), 'utf8'));
     await sql(await readFile(new URL('../migrations/022_company_directory_none_category.sql', import.meta.url), 'utf8'));
     await sql(await readFile(new URL('../migrations/033_company_contact_details.sql', import.meta.url), 'utf8'));
     await sql(await readFile(new URL('../migrations/034_company_import_category.sql', import.meta.url), 'utf8'));
+    await sql(await readFile(new URL('../migrations/035_internal_test_recipients.sql', import.meta.url), 'utf8'));
     const existing = await sql(`select row_to_json(c) from "Companies" c where id=1`);
     const rows = [row, { ...row, rowNumber: 3, emailAddress: 'old@example.com', name: 'Do not overwrite' },
         { ...row, rowNumber: 4, emailAddress: 'new@example.com' }];
@@ -73,12 +76,23 @@ test('company import is read-only in preview, insert-only, atomic, concurrent-sa
     assert.equal(await sql(`select "contactPerson" = '' and address = '' from "Companies" where "emailAddress"='legacy@example.com'`), 't');
     assert.equal(await sql(`select count(*) from public.get_company_directory('',false,false,false,30,0,false)`), '5');
     const categoryRpc = (rows, category) => `select public.import_companies_from_excel_category('${JSON.stringify(rows).replace(/'/g, "''")}'::jsonb, '${category}')`;
-    for (const category of ['threeTonnCategory', 'sevenTonnCategory', 'none']) {
+    for (const category of ['threeTonnCategory', 'sevenTonnCategory', 'none', 'internalTestCategory']) {
         const company = { ...row, emailAddress: `${category.toLowerCase()}@example.com` };
         assert.equal(JSON.parse(await sql(`set role service_role; ${categoryRpc([company], category)}`)).createdCount, 1);
         const flags = JSON.parse(await sql(`select json_build_array("threeTonnCategory", "sevenTonnCategory", "caddyCategory") from "Companies" where "emailAddress"='${company.emailAddress}'`));
         assert.deepEqual(flags, [category === 'threeTonnCategory', category === 'sevenTonnCategory', category === 'threeTonnCategory']);
+        assert.equal(await sql(`select is_test from "Companies" where "emailAddress"='${company.emailAddress}'`), category === 'internalTestCategory' ? 't' : 'f');
     }
+    assert.equal(await sql(`select "internalTestCategory" from "Quotations" where id=1`), 'f');
+    const internalEmail = 'internaltestcategory@example.com';
+    await sql(`update "Companies" set "threeTonnCategory"=true where "emailAddress"='${internalEmail}'`);
+    const directory = async (light, none, internal) => JSON.parse(await sql(`select coalesce(json_agg(t),'[]') from public.get_company_directory_internal('',${light},false,false,30,0,${none},${internal}) t`));
+    assert.ok((await directory(false,false,true)).some(company => company.emailAddress === internalEmail && company.internalTestCategory));
+    assert.equal((await directory(true,false,false)).some(company => company.emailAddress === internalEmail), false);
+    assert.equal((await directory(false,true,false)).some(company => company.emailAddress === internalEmail), false);
+    assert.ok((await directory(false,false,false)).some(company => company.emailAddress === internalEmail));
+    await sql(await readFile(new URL('../migrations/035_internal_test_recipients.sql', import.meta.url), 'utf8'));
+    assert.equal(await sql(`select is_test from "Companies" where id=1`), 't', 'Existing is_test assignments are preserved');
     await sql(categoryRpc([{ ...row, emailAddress: 'old@example.com' }], 'sevenTonnCategory'));
     assert.equal(await sql(`select row_to_json(c) from "Companies" c where id=1`), existing, 'Category import cannot reassign existing companies');
     await assert.rejects(sql(categoryRpc([row], 'invalid')), /Invalid import rows/);
@@ -92,5 +106,6 @@ test('company import is read-only in preview, insert-only, atomic, concurrent-sa
         await assert.rejects(sql(`set role ${role}; ${rpc([row], true)}`), /permission denied/);
         await assert.rejects(sql(`set role ${role}; ${categoryRpc([row], 'threeTonnCategory')}`), /permission denied/);
         await assert.rejects(sql(`set role ${role}; select * from public.get_company_directory_details('',false,false,false,30,0,false)`), /permission denied/);
+        await assert.rejects(sql(`set role ${role}; select * from public.get_company_directory_internal('',false,false,false,30,0,false,true)`), /permission denied/);
     }
 });

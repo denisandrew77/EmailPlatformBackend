@@ -188,6 +188,8 @@ const quotationCategoriesToTypeList = (quotation) => {
         categories.push("Caddy / 3.5T Box");
     }
 
+    if (quotation.internalTestCategory) categories.push("Internal / Test");
+
     if (quotation.sevenTonnCategory) {
         categories.push("7.5T Truck - 24T Truck");
     }
@@ -558,6 +560,9 @@ dbRouter.post("/signIn", async (req, res) => {
 });
 
 dbRouter.post("/api/v1/external/register", async (req, res) => {
+    if (Object.hasOwn(req.body, 'internalTestCategory') || Object.hasOwn(req.body, 'is_test')) {
+        return res.status(400).json({ error: 'Choose a carrier vehicle category.' });
+    }
     const emailAddress = normalizeEmail(req.body.emailAddress);
     const password = String(req.body.password ?? "");
     const companyName = String(req.body.companyName ?? "").trim();
@@ -839,12 +844,13 @@ dbRouter.get("/getAllCompanies", async (req, res) => {
 
     const offset = Math.max(Number.parseInt(req.query.offset, 10) || 0, 0);
     const search = String(req.query.search ?? "").trim().slice(0, 200);
-    const { data, error } = await supabase.rpc("get_company_directory_details", {
+    const { data, error } = await supabase.rpc("get_company_directory_internal", {
         p_search: search,
         p_three_tonn: req.query.threeTonnCategory === "true" || req.query.caddyCategory === "true",
         p_seven_tonn: req.query.sevenTonnCategory === "true",
         p_caddy: req.query.threeTonnCategory === "true" || req.query.caddyCategory === "true",
         p_none: req.query.noneCategory === "true",
+        p_internal: req.query.internalTestCategory === "true",
         p_limit: 30,
         p_offset: offset,
     });
@@ -898,6 +904,7 @@ dbRouter.post("/addCompany", async (req, res) => {
             emailAddress,
             contactPerson: details.contactPerson ?? '',
             address: details.address ?? '',
+            is_test: details.is_test ?? false,
             phoneNumber: String(phoneNumber).trim(),
             password: normalizedPassword ? hashPassword(normalizedPassword) : null,
             threeTonnCategory: threeTonnCategory === true || caddyCategory === true,
@@ -1014,6 +1021,7 @@ dbRouter.post("/queueCompanyEmailCampaign", async (req, res) => {
         threeTonnCategory = false,
         sevenTonnCategory = false,
         caddyCategory = false,
+        internalTestCategory = false,
     } = req.body;
 
     if (!template && (!subject || (!text && !html))) {
@@ -1026,6 +1034,11 @@ dbRouter.post("/queueCompanyEmailCampaign", async (req, res) => {
         (threeTonnCategory === true || caddyCategory === true) ? "caddyCategory.eq.true" : null,
     ].filter(Boolean);
 
+    if (typeof internalTestCategory !== 'boolean' || (internalTestCategory && selectedCategoryFilters.length)) {
+        return res.status(400).json({ error: 'Select Internal / Test on its own.' });
+    }
+    if (internalTestCategory) selectedCategoryFilters.push('is_test.eq.true');
+
     if (!selectedCategoryFilters.length) {
         return res.status(400).json({ error: "Select at least one vehicle category" });
     }
@@ -1037,8 +1050,10 @@ dbRouter.post("/queueCompanyEmailCampaign", async (req, res) => {
 
     let query = supabase
         .from("Companies")
-        .select("id, name, emailAddress, threeTonnCategory, sevenTonnCategory, caddyCategory, unsubscribed")
+        .select("id, name, emailAddress, threeTonnCategory, sevenTonnCategory, caddyCategory, is_test, unsubscribed")
         .or("unsubscribed.is.false,unsubscribed.is.null");
+
+    if (!internalTestCategory) query = query.or('is_test.is.false,is_test.is.null');
 
     if (companyIds.length) {
         query = query.in("id", companyIds);
@@ -1071,7 +1086,7 @@ dbRouter.post("/queueCompanyEmailCampaign", async (req, res) => {
 
     console.log("Queue campaign observations present:", Boolean(String(observations ?? templateData.observations ?? "").trim()));
 
-    const recipients = companies.filter((company) => company.emailAddress);
+    const recipients = companies.filter((company) => company.emailAddress && (internalTestCategory ? company.is_test === true : company.is_test !== true));
     const privateLinks = offerQuotation ? await createQuotationOfferLinks(supabase, offerQuotation, recipients) : [];
     const jobs = recipients
         .map((company, index) => ({
@@ -1091,6 +1106,7 @@ dbRouter.post("/queueCompanyEmailCampaign", async (req, res) => {
                 companyId: company.id,
                 companyName: company.name,
                 campaignType: "company",
+                internalTestCategory,
             },
         }));
 
@@ -1114,7 +1130,7 @@ dbRouter.post("/queueUncategorizedCompanyEmail", async (req, res) => {
 
     const { data: companies, error } = await supabase
         .from("Companies")
-        .select("id, name, emailAddress, threeTonnCategory, sevenTonnCategory, caddyCategory, unsubscribed")
+        .select("id, name, emailAddress, threeTonnCategory, sevenTonnCategory, caddyCategory, is_test, unsubscribed")
         .or("unsubscribed.is.false,unsubscribed.is.null");
 
     if (error) {
@@ -1336,8 +1352,13 @@ dbRouter.post("/addQuotation", requireAuthenticatedUser, requireInternalUser, as
         threeTonnCategory = false,
         sevenTonnCategory = false,
         caddyCategory = false,
+        internalTestCategory = false,
         observations = "",
     } = req.body;
+
+    if (typeof internalTestCategory !== 'boolean' || (internalTestCategory && [threeTonnCategory, sevenTonnCategory, caddyCategory].some(value => value === true))) {
+        return res.status(400).json({ error: 'Select Internal / Test on its own.' });
+    }
 
     const scheduleError = quotationScheduleError(
         { date: senderDate, time: senderTime },
@@ -1365,6 +1386,7 @@ dbRouter.post("/addQuotation", requireAuthenticatedUser, requireInternalUser, as
             threeTonnCategory: threeTonnCategory === true || caddyCategory === true,
             sevenTonnCategory: Boolean(sevenTonnCategory),
             caddyCategory: threeTonnCategory === true || caddyCategory === true,
+            internalTestCategory,
             observations,
         });
 

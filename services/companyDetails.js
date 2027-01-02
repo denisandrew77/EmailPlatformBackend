@@ -7,5 +7,9 @@ export function companyDetailValues(body) {
         if (typeof body[field] !== 'string' || body[field].trim().length > limit) return null;
         data[field] = body[field].trim();
     }
+    if (Object.hasOwn(body, 'internalTestCategory')) {
+        if (typeof body.internalTestCategory !== 'boolean') return null;
+        data.is_test = body.internalTestCategory;
+    }
     return data;
 }

@@ -1,5 +1,6 @@
 const hasCategory = (company) => (
-    company.threeTonnCategory === true
+    company.is_test === true
+    || company.threeTonnCategory === true
     || company.sevenTonnCategory === true
     || company.caddyCategory === true
 );

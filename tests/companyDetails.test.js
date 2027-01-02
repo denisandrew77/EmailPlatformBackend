@@ -11,6 +11,9 @@ const { dbRouter } = await import('../endpoints/dbService.js');
 test('company details retain accents, support explicit clearing and preserve omitted fields', () => {
     assert.deepEqual(companyDetailValues({ contactPerson: ' László Ábel ', address: ' ÚT 47. 2161 CSOMÁD ' }), { contactPerson: 'László Ábel', address: 'ÚT 47. 2161 CSOMÁD' });
     assert.deepEqual(companyDetailValues({}), {});
+    assert.deepEqual(companyDetailValues({ internalTestCategory: true }), { is_test: true });
+    assert.deepEqual(companyDetailValues({ internalTestCategory: false }), { is_test: false });
+    assert.equal(companyDetailValues({ internalTestCategory: 'true' }), null);
     assert.deepEqual(companyDetailValues({ contactPerson: '', address: '' }), { contactPerson: '', address: '' });
     for (const body of [null, [], { contactPerson: 'a'.repeat(256) }, { address: 'a'.repeat(1001) }, { address: {} }]) assert.equal(companyDetailValues(body), null);
 });

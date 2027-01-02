@@ -86,9 +86,9 @@ for (const category of ["threeTonnCategory", "sevenTonnCategory", "caddyCategory
         assert.equal(response.body.count, 1);
         if (category === "sevenTonnCategory") {
             assert.equal(queries[0].get(category), "eq.true");
-            assert.deepEqual(queries[0].getAll("or"), ["(unsubscribed.is.false,unsubscribed.is.null)"]);
+            assert.deepEqual(queries[0].getAll("or"), ["(unsubscribed.is.false,unsubscribed.is.null)", "(is_test.is.false,is_test.is.null)"]);
         } else {
-            assert.deepEqual(queries[0].getAll("or"), ["(unsubscribed.is.false,unsubscribed.is.null)", "(threeTonnCategory.eq.true,caddyCategory.eq.true)"]);
+            assert.deepEqual(queries[0].getAll("or"), ["(unsubscribed.is.false,unsubscribed.is.null)", "(is_test.is.false,is_test.is.null)", "(threeTonnCategory.eq.true,caddyCategory.eq.true)"]);
         }
         assert.deepEqual(jobs.map((job) => job.to), [company.emailAddress]);
         assert.equal(jobs[0].template, "quotationRequest");
@@ -111,6 +111,7 @@ test("multiple categories remain required alongside subscription and explicit ID
     assert.equal(queries[0].get("id"), "in.(1,2)");
     assert.deepEqual(queries[0].getAll("or"), [
         "(unsubscribed.is.false,unsubscribed.is.null)",
+        "(is_test.is.false,is_test.is.null)",
         "(threeTonnCategory.eq.true,caddyCategory.eq.true)",
     ]);
     assert.equal(response.body.count, 0);
@@ -120,7 +121,7 @@ test("multiple categories remain required alongside subscription and explicit ID
 test("explicit IDs cannot bypass a single selected category", async (t) => {
     const { queries } = await invoke(t, { companyIds: [1], caddyCategory: true });
     assert.equal(queries[0].get("id"), "in.(1)");
-    assert.deepEqual(queries[0].getAll("or"), ["(unsubscribed.is.false,unsubscribed.is.null)", "(threeTonnCategory.eq.true,caddyCategory.eq.true)"]);
+    assert.deepEqual(queries[0].getAll("or"), ["(unsubscribed.is.false,unsubscribed.is.null)", "(is_test.is.false,is_test.is.null)", "(threeTonnCategory.eq.true,caddyCategory.eq.true)"]);
 });
 
 test("invalid quotation schedule is rejected before querying or queueing", async (t) => {
@@ -200,4 +201,28 @@ test("quotation creation stores date-only strings without UTC conversion", async
     assert.equal(response.body.created, true);
     assert.equal(inserts[0].senderDate, "2026-11-04");
     assert.equal(inserts[0].receiverDate, "2026-11-05");
+});
+
+
+test('Internal / Test targets only tagged contacts and remains separate from carrier campaigns', async t => {
+    const contacts = [
+        { id: 1, name: 'Test', emailAddress: 'test@example.com', is_test: true },
+        { id: 2, name: 'Carrier', emailAddress: 'carrier@example.com', threeTonnCategory: true },
+    ];
+    const internal = await invoke(t, { internalTestCategory: true }, contacts);
+    assert.equal(internal.response.code, 200);
+    assert.equal(internal.queries[0].get('is_test'), 'eq.true');
+    assert.deepEqual(internal.jobs.map(job => job.to), ['test@example.com']);
+    assert.equal(internal.jobs[0].metadata.internalTestCategory, true);
+    t.mock.restoreAll();
+    const carrier = await invoke(t, { threeTonnCategory: true }, contacts);
+    assert.deepEqual(carrier.jobs.map(job => job.to), ['carrier@example.com']);
+    assert.equal(carrier.jobs[0].metadata.internalTestCategory, false);
+});
+
+test('mixing Internal / Test with a carrier category is rejected before queueing', async t => {
+    const { response, queries, jobs } = await invoke(t, { internalTestCategory: true, threeTonnCategory: true });
+    assert.equal(response.code, 400);
+    assert.deepEqual(queries, []);
+    assert.deepEqual(jobs, []);
 });

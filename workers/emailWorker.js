@@ -54,7 +54,7 @@ export const createCompanyEmailEligibilityChecker = (database, logger = console)
 
     const { data: company, error } = await database
         .from("Companies")
-        .select("id, unsubscribed, threeTonnCategory, sevenTonnCategory, caddyCategory")
+        .select("id, unsubscribed, threeTonnCategory, sevenTonnCategory, caddyCategory, is_test")
         .eq("id", companyId)
         .maybeSingle();
 
@@ -70,10 +70,17 @@ export const createCompanyEmailEligibilityChecker = (database, logger = console)
         return false;
     }
 
+    if (job.metadata?.campaignType === 'company'
+        && (job.metadata.internalTestCategory === true) !== (company.is_test === true)) {
+        logger.log(`Skipped email to ${job.to}: internal/test membership changed`);
+        return false;
+    }
+
     if (
         job.metadata?.campaignType === "uncategorized-companies"
         && (
-            company.threeTonnCategory === true
+            company.is_test === true
+            || company.threeTonnCategory === true
             || company.sevenTonnCategory === true
             || company.caddyCategory === true
         )

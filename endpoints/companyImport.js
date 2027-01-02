@@ -1,7 +1,7 @@
 import { Router, raw } from 'express';
 import { parseCompanyExcel } from '../services/companyExcelParser.js';
 
-const categories = new Set(['threeTonnCategory', 'sevenTonnCategory', 'none']);
+const categories = new Set(['threeTonnCategory', 'sevenTonnCategory', 'none', 'internalTestCategory']);
 
 export function createCompanyImportRouter({ database, requireAdmin, logger = console, parseWorkbook = parseCompanyExcel }) {
     const router = Router();

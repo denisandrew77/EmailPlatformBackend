@@ -18,7 +18,7 @@ test("company directory passes the None category alongside other filters", async
         if (url.pathname === "/rest/v1/Users") {
             return Response.json({ id: 1, adminRole: true });
         }
-        assert.equal(url.pathname, "/rest/v1/rpc/get_company_directory_details");
+        assert.equal(url.pathname, "/rest/v1/rpc/get_company_directory_internal");
         calls.push(JSON.parse(init.body));
         return Response.json([{ id: 5, name: "No category", total_count: 1 }]);
     });
@@ -41,6 +41,6 @@ test("company directory passes the None category alongside other filters", async
     });
     assert.deepEqual(calls, [{
         p_search: "No category", p_three_tonn: true, p_seven_tonn: false,
-        p_caddy: true, p_none: true, p_limit: 30, p_offset: 0,
+        p_caddy: true, p_none: true, p_internal: false, p_limit: 30, p_offset: 0,
     }]);
 });

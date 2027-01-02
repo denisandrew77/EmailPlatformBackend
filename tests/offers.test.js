@@ -26,6 +26,7 @@ test("merged vehicles support new offers and preserve legacy retry payloads", ()
         assert.equal(publicOfferSchema.parse({ ...valid, vehicleType }).vehicleType, vehicleType);
         assert.equal(normalizeVehicleCategory(vehicleType), 'Caddy / 3.5T Box');
     }
+    assert.equal(publicOfferSchema.safeParse({ ...valid, vehicleType: 'Internal / Test' }).success, false);
     assert.equal(normalizeVehicleCategory('3.5T'), 'Caddy / 3.5T Box');
     assert.equal(normalizeVehicleCategory('3.5T CurtainSide'), '3.5T CurtainSide');
     assert.equal(normalizeVehicleCategory('7.5T Truck - 24T Truck'), '7.5T Truck - 24T Truck');

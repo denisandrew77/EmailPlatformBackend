@@ -40,7 +40,7 @@ test('upload authenticates first and rejects missing/invalid categories and exce
 test('a parsed workbook is sent to the category-specific atomic function without trusting extra fields', async t => {
     const rows = [{ rowNumber: 2, name: 'Carrier', emailAddress: 'c@example.com', country: 'FR', fiscalCode: '001', contactPerson: 'Contact', address: 'Street' }];
     const { post, calls } = await setup(t, { parseWorkbook: async () => rows });
-    for (const category of ['threeTonnCategory', 'sevenTonnCategory', 'none']) {
+    for (const category of ['threeTonnCategory', 'sevenTonnCategory', 'none', 'internalTestCategory']) {
         assert.equal((await post(Buffer.from('fixture'), category)).status, 200);
         assert.deepEqual(calls.at(-1), { name: 'import_companies_from_excel_category', args: { p_rows: rows, p_category: category } });
     }

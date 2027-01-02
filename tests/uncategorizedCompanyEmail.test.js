@@ -48,6 +48,7 @@ test("campaign creates jobs only for subscribed companies with no categories", (
         { id: 4, name: "Caddy", emailAddress: "caddy@example.com", caddyCategory: true },
         { id: 5, name: "No email", emailAddress: "", threeTonnCategory: false },
         { id: 6, name: "Unsubscribed", emailAddress: "stop@example.com", unsubscribed: true },
+        { id: 8, name: "Internal", emailAddress: "test@example.com", is_test: true },
         { id: 7, name: "Null flags", emailAddress: "null@example.com", threeTonnCategory: null },
     ];
     const jobs = buildUncategorizedCompanyEmailJobs(
@@ -79,13 +80,14 @@ test("worker blocks deleted, unsubscribed, or newly categorized campaign recipie
         { id: 12, caddyCategory: true },
         { id: 12, sevenTonnCategory: true },
         { id: 12, threeTonnCategory: true },
+        { id: 12, is_test: true },
     ]) {
         const { database, calls } = createDatabase({ data });
         const checker = createCompanyEmailEligibilityChecker(database, { warn() {}, log() {} });
         assert.equal(await checker({ to: "carrier@example.com", metadata: uncategorizedCampaign }), false);
         assert.deepEqual(calls, [{
             table: "Companies",
-            columns: "id, unsubscribed, threeTonnCategory, sevenTonnCategory, caddyCategory",
+            columns: "id, unsubscribed, threeTonnCategory, sevenTonnCategory, caddyCategory, is_test",
             filter: { column: "id", value: 12 },
         }]);
     }
@@ -107,4 +109,13 @@ test("worker surfaces database errors so SQS can retry the message", async () =>
         checker({ to: "carrier@example.com", metadata: uncategorizedCampaign }),
         (error) => error === databaseError,
     );
+});
+
+
+test('worker rechecks internal/test membership for queued quotation campaigns', async () => {
+    for (const [is_test, selected, expected] of [[true,true,true],[true,false,false],[false,true,false],[false,false,true]]) {
+        const { database } = createDatabase({ data: { id: 12, is_test, unsubscribed: false } });
+        const checker = createCompanyEmailEligibilityChecker(database, { log() {}, warn() {} });
+        assert.equal(await checker({ to: 'test@example.com', metadata: { companyId: 12, campaignType: 'company', internalTestCategory: selected } }), expected);
+    }
 });
