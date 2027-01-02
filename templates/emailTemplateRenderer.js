@@ -1,9 +1,14 @@
 import { buildQuotationRequestEmail } from "./quotationRequestTemplate.js";
 import { buildPlainMessageEmail } from "./plainMessageTemplate.js";
+import { buildOfferDecisionEmail } from "./offerDecisionTemplate.js";
 
 export const renderEmailTemplate = (job) => {
     if (!job.template) {
         return job;
+    }
+
+    if (job.template === 'offerDecision') {
+        return { ...job, ...buildOfferDecisionEmail(job.templateData) };
     }
 
     if (job.template === "quotationRequest") {

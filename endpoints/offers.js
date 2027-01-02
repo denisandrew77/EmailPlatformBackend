@@ -1,5 +1,7 @@
 import { Router, json } from "express";
 import { rateLimit } from "express-rate-limit";
+import { z } from 'zod';
+import { createOfferDecisionService } from '../offers/decisions.js';
 import { createOfferService, OfferError } from "../offers/service.js";
 import { publicOfferSchema, quotationIdSchema, offerSettingsSchema, offerLinkSchema, issueOfferLinkSchema, offerHistorySchema } from "../offers/validation.js";
 
@@ -55,6 +57,28 @@ export function createPublicOffersRouter({ database, logger = console, limiter }
 export function createInternalOffersRouter({ database, requireInternalUser, requireAdmin, logger = console }) {
     const router = Router();
     const service = createOfferService(database);
+    const decisions = createOfferDecisionService(database);
+    router.get('/api/v1/internal/quotations/:quotationId/offer-decision', requireInternalUser, async (req, res) => {
+        res.set('Cache-Control', 'no-store');
+        const id = quotationIdSchema.safeParse(req.params.quotationId);
+        if (!id.success) return res.status(400).json({ error: 'Invalid quotation ID' });
+        res.json({ decision: await decisions.status(id.data) });
+    });
+    router.post('/api/v1/internal/quotations/:quotationId/offer-decision', async (req, res) => {
+        if (!(await requireAdmin(req, res))) return;
+        res.set('Cache-Control', 'no-store');
+        const id = quotationIdSchema.safeParse(req.params.quotationId);
+        const body = z.object({ offerId: z.string().uuid() }).strict().safeParse(req.body);
+        if (!id.success || !body.success) return res.status(400).json({ error: 'Choose a valid quotation and offer' });
+        res.json({ decision: await decisions.approve(id.data, body.data.offerId, req.user.user.id), offersStatus: 'closed' });
+    });
+    router.post('/api/v1/internal/quotations/:quotationId/offer-decision/retry', async (req, res) => {
+        if (!(await requireAdmin(req, res))) return;
+        res.set('Cache-Control', 'no-store');
+        const id = quotationIdSchema.safeParse(req.params.quotationId);
+        if (!id.success) return res.status(400).json({ error: 'Invalid quotation ID' });
+        res.json({ decision: await decisions.retry(id.data) });
+    });
     router.post("/api/v1/internal/quotations/:quotationId/offer-links", async (req, res) => {
         if (!(await requireAdmin(req, res))) return;
         res.set("Cache-Control", "no-store");

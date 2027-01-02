@@ -59,3 +59,14 @@ test("network failures propagate to the queue worker", async () => {
     globalThis.fetch = async () => { throw new Error("Connection failed"); };
     await assert.rejects(sendEmail(email), /Connection failed/);
 });
+
+
+test("decision retries distinguish explicit zero-acceptance failures from ambiguous responses", async () => {
+    configure();
+    globalThis.fetch = async () => Response.json({ data: { succeeded: 0, failed: 1 } });
+    await assert.rejects(sendEmail(email, async () => {}), error => error.deliveryState === 'not_sent');
+    globalThis.fetch = async () => Response.json({ data: {} });
+    await assert.rejects(sendEmail(email, async () => {}), error => error.deliveryState === undefined);
+    globalThis.fetch = async () => { throw new Error('Timeout'); };
+    await assert.rejects(sendEmail(email, async () => {}), error => error.deliveryState === undefined);
+});

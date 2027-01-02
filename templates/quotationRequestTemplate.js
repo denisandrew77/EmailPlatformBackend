@@ -68,13 +68,13 @@ const getOfferUrl = (data) => {
   return url.toString();
 };
 
-const buildText = (data) => {
+const buildText = (data, view = {}) => {
   const offerUrl = getOfferUrl(data);
   const observations = getObservations(data);
   const lines = [
     "Hello,",
     "",
-    "Can i have your best price and service option for:",
+    view.introText ?? "Can i have your best price and service option for:",
     "",
     `Load Order: ${data.loadOrder}`,
     "",
@@ -94,7 +94,7 @@ const buildText = (data) => {
   const textLines = [
     ...lines,
     "",
-    "Thank you for your answer.",
+    view.closingText ?? "Thank you for your answer.",
     "",
     "Best regards,",
     "ByExpress Spain & France",
@@ -110,11 +110,11 @@ const buildText = (data) => {
   return textLines.join("\n");
 };
 
-export const buildQuotationRequestEmail = (data) => {
+export const buildQuotationEmail = (data, view = {}) => {
   const logoUrl = process.env.BYEXPRESS_LOGO_URL;
   const offerUrl = getOfferUrl(data);
-  const subject = data.subject ?? buildSubject(data);
-  const text = buildText(data);
+  const subject = view.subject ?? data.subject ?? buildSubject(data);
+  const text = buildText(data, view);
   const observations = getObservations(data);
 
   const html = `
@@ -151,13 +151,13 @@ export const buildQuotationRequestEmail = (data) => {
           <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="width:100%; margin:0 0 24px;">
             <tr><td class="intro-copy" style="vertical-align:middle;">
               <p style="font-size:16px; line-height:1.5; margin:0 0 16px;">Hello,</p>
-              <p style="font-size:16px; line-height:1.5; margin:0;">Can i have your best price and service option for the transport below?</p>
+              <p style="font-size:16px; line-height:1.5; margin:0;">${view.introHtml ?? "Can i have your best price and service option for the transport below?"}</p>
             </td>
-            ${offerUrl ? `<td class="intro-action" align="right" style="width:180px; padding-left:20px; vertical-align:middle;">
+            ${view.actionHtml || (offerUrl ? `<td class="intro-action" align="right" style="width:180px; padding-left:20px; vertical-align:middle;">
               <table role="presentation" cellspacing="0" cellpadding="0"><tr><td bgcolor="#c7e8ff" style="background:#c7e8ff; border-radius:12px; mso-padding-alt:12px 20px;">
                 <a class="offer-cta" href="${escapeHtml(offerUrl)}" style="display:inline-block; padding:12px 20px; border-radius:12px; background-color:#c7e8ff; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif; font-size:15px; line-height:20px; font-weight:500; color:#12365b; text-decoration:none; white-space:nowrap;">Make an offer <span aria-hidden="true" style="margin-left:10px;">&#8599;</span></a>
               </td></tr></table>
-            </td>` : ""}</tr>
+            </td>` : "")}</tr>
           </table>
 
           <div style="border:1px solid #e2e8f0; border-radius:10px; background:#f8fafc; padding:18px 20px; margin:0 0 22px;">
@@ -193,7 +193,7 @@ export const buildQuotationRequestEmail = (data) => {
             <div style="font-size:15px; line-height:1.6; white-space:pre-line;">${escapeHtml(observations)}</div>
           </div>` : ""}
 
-          <p style="font-size:16px; line-height:1.5; margin:0 0 24px;">Thank you for your answer.</p>
+          <p style="font-size:16px; line-height:1.5; margin:0 0 24px;">${escapeHtml(view.closingText ?? "Thank you for your answer.")}</p>
 
           <p style="font-size:15px; line-height:1.5; margin:0;">Best regards,</p>
           <p style="font-size:15px; line-height:1.5; font-weight:700; color:#0b2a5b; margin:0;">ByExpress Spain &amp; France</p>
@@ -211,3 +211,5 @@ export const buildQuotationRequestEmail = (data) => {
     html,
   };
 };
+
+export const buildQuotationRequestEmail = data => buildQuotationEmail(data);

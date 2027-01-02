@@ -6,6 +6,7 @@ import { sqsClient } from "../aws/awsClients.js";
 import { supabase } from "../SupabaseClient/supabaseClient.js";
 import { sendEmail } from "../services/emailSenderService.js";
 import { renderEmailTemplate } from "../templates/emailTemplateRenderer.js";
+import { createOfferDecisionEmailProcessor } from '../services/offerDecisionEmailService.js';
 
 dotenv.config();
 
@@ -15,7 +16,7 @@ const sendDelayMs = Number(process.env.MAIL_SEND_DELAY_MS ?? 250);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const receiveMessages = async () => {
+const receiveMessages = async (pollWait = waitTimeSeconds) => {
     const queueUrl = process.env.SQS_EMAIL_QUEUE_URL;
 
     if (!queueUrl) {
@@ -25,7 +26,7 @@ const receiveMessages = async () => {
     const command = new ReceiveMessageCommand({
         QueueUrl: queueUrl,
         MaxNumberOfMessages: maxMessages,
-        WaitTimeSeconds: waitTimeSeconds,
+        WaitTimeSeconds: pollWait,
     });
 
     const response = await sqsClient.send(command);
@@ -93,6 +94,7 @@ export const createCompanyEmailEligibilityChecker = (database, logger = console)
 };
 
 const canSendCompanyEmail = createCompanyEmailEligibilityChecker(supabase);
+const processOfferDecisionEmail = createOfferDecisionEmailProcessor({ database: supabase, send: sendEmail });
 
 const processMessage = async (message) => {
     const job = JSON.parse(message.Body);
@@ -112,8 +114,21 @@ export const startEmailWorker = async () => {
     console.log("Email worker started");
 
     while (true) {
+        let decisionBatchFull = false;
         try {
-            const messages = await receiveMessages();
+            // These DB outbox jobs must preserve winner-first ordering, independent of SQS order.
+            let count = 0;
+            while (count < 5 && await processOfferDecisionEmail()) {
+                count++;
+                await sleep(sendDelayMs);
+            }
+            decisionBatchFull = count === 5;
+        } catch (error) {
+            console.error('Offer decision email polling failed', { code: error.code || 'unknown' });
+        }
+        try {
+            // Keep checking SQS fairly, but avoid a long empty poll while draining decision emails.
+            const messages = await receiveMessages(decisionBatchFull ? 0 : waitTimeSeconds);
 
             for (const message of messages) {
                 try {
