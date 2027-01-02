@@ -30,10 +30,10 @@ function mockDatabase(t, { offers = [], companies = [], failCompanies = false } 
 test('internal offers load in price order, 15 per page, with company details scoped to the page', async t => {
     const offers = Array.from({ length: 31 }, (_, i) => ({
         id: `offer-${String(i).padStart(2, '0')}`, companyId: i % 2 ? 42 : 43,
-        quotationId: 10092, emailAddress: `offer-${i}@example.test`, price: String(3100 - i * 100),
+        quotationId: 10092, emailAddress: `offer-${i}@example.test`, price: String(3100 - i * 100), vehicleType: '3.5T CurtainSide',
     }));
     const calls = mockDatabase(t, { offers, companies: [
-        { id: 42, name: 'Carrier A', phoneNumber: '+33123456789' },
+        { id: 42, name: 'Carrier A', phoneNumber: '+33123456789', contactPerson: 'Roland Nagy' },
         { id: 43, name: 'Carrier B', phoneNumber: null },
     ] });
     const service = createOfferService(database);
@@ -42,6 +42,9 @@ test('internal offers load in price order, 15 per page, with company details sco
     assert.deepEqual(first.items.map(offer => Number(offer.price)), Array.from({ length: 15 }, (_, i) => 100 + i * 100));
     assert.equal(first.items[1].companyName, 'Carrier A');
     assert.equal(first.items[1].phoneNumber, '+33123456789');
+    assert.equal(first.items[1].contactPerson, 'Roland Nagy');
+    assert.equal(first.items[1].vehicleType, '3.5T CurtainSide');
+    assert.equal(first.items[0].contactPerson, null);
     assert.equal(first.items[1].emailAddress, 'offer-29@example.test');
     assert.equal(first.items[0].phoneNumber, null);
     assert.equal(first.hasMore, true);
@@ -49,7 +52,7 @@ test('internal offers load in price order, 15 per page, with company details sco
     assert.equal(first.quotation.offersStatus, 'closed');
     assert.equal(calls.find(call => call.table === 'Offers').params.get('limit'), '15');
     const companyQuery = calls.find(call => call.table === 'Companies').params;
-    assert.equal(companyQuery.get('select'), 'id,name,phoneNumber');
+    assert.equal(companyQuery.get('select'), 'id,name,phoneNumber,contactPerson');
     assert.equal(companyQuery.get('id'), 'in.(43,42)');
     const second = await service.list(10092, 15);
     const last = await service.list(10092, 30);
@@ -68,6 +71,7 @@ test('empty pages skip company lookups and deleted companies keep their offer an
     const result = await createOfferService(database).list(10092, 0);
     assert.equal(result.items[0].companyName, null);
     assert.equal(result.items[0].phoneNumber, null);
+    assert.equal(result.items[0].contactPerson, null);
     assert.equal(result.items[0].emailAddress, 'saved@example.test');
 });
 

@@ -21,6 +21,13 @@ const valid = {
     observations: "Available today", submissionId: "00000000-0000-4000-8000-000000000001",
 };
 
+test("specific offer vehicle types are accepted independently of company mailing categories", () => {
+    for (const vehicleType of ['Caddy', '3.5 T - Box', '3.5 T - Curtain', '7.5 T Truck', '10 T Truck', '12 T Truck', '15 T Truck', '18 T Truck', '24 T Truck']) {
+        assert.equal(publicOfferSchema.parse({ ...valid, vehicleType }).vehicleType, vehicleType);
+    }
+    assert.equal(publicOfferSchema.safeParse({ ...valid, vehicleType: '20 T Truck' }).success, false);
+});
+
 test("merged vehicles support new offers and preserve legacy retry payloads", () => {
     for (const vehicleType of ['Caddy / 3.5T Box', 'Caddy', '3.5T Box']) {
         assert.equal(publicOfferSchema.parse({ ...valid, vehicleType }).vehicleType, vehicleType);

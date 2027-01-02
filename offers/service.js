@@ -98,13 +98,14 @@ export function createOfferService(database) {
             check(error);
             const companyIds = [...new Set((data ?? []).map(offer => offer.companyId).filter(id => id != null))];
             const { data: companies, error: companiesError } = companyIds.length
-                ? await database.from("Companies").select("id, name, phoneNumber").in("id", companyIds)
+                ? await database.from("Companies").select("id, name, phoneNumber, contactPerson").in("id", companyIds)
                 : { data: [], error: null };
             check(companiesError);
             const companyById = new Map((companies ?? []).map(company => [company.id, company]));
             const items = (data ?? []).map(offer => ({
                 ...offer,
                 companyName: companyById.get(offer.companyId)?.name ?? null,
+                contactPerson: companyById.get(offer.companyId)?.contactPerson ?? null,
                 phoneNumber: companyById.get(offer.companyId)?.phoneNumber ?? null,
             }));
             return { quotation, items, total: count ?? 0, hasMore: offset + items.length < (count ?? 0) };

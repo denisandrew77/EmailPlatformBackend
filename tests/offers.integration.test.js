@@ -32,6 +32,7 @@ test("public offers migration, grants, expiry, matching, and concurrent retries 
     await sql(await readFile(new URL("../migrations/028_private_company_offers.sql", import.meta.url), "utf8"));
     await sql(await readFile(new URL("../migrations/029_short_quotation_offer_links.sql", import.meta.url), "utf8"));
     await sql(await readFile(new URL("../migrations/030_offer_postal_code_length.sql", import.meta.url), "utf8"));
+    await sql(await readFile(new URL("../migrations/037_offer_vehicle_categories.sql", import.meta.url), "utf8"));
     assert.equal(await sql(`select "offersCloseAt" <= clock_timestamp() from "Quotations" where id = 1`), "t");
     await sql(`insert into "Quotations" (id) values (2)`);
     assert.equal(await sql(`select
@@ -92,6 +93,12 @@ test("public offers migration, grants, expiry, matching, and concurrent retries 
     await sql(`insert into "QuotationOfferLinks" ("tokenHash", "quotationId", "companyId", "emailAddress", "expiresAt")
         values ('${linkHash}', 3, 44, 'carrier@example.com', now() + interval '1 day')`);
     const linked = (id) => `set role service_role; select submit_linked_company_offer('${linkHash}', 'Caddy', 'FR', '01', 1, 8, 100, 'EUR', '', '${id}'::uuid)`;
+    for (const [index, vehicle] of ['Caddy', '3.5 T - Box', '3.5 T - Curtain', '7.5 T Truck', '10 T Truck', '12 T Truck', '15 T Truck', '18 T Truck', '24 T Truck'].entries()) {
+        const vehicleId = `00000000-0000-4000-8000-0000000000${30 + index}`;
+        await sql(linked(vehicleId).replace("'Caddy'", `'${vehicle}'`));
+        assert.equal(await sql(`select "vehicleType" from "Offers" where id='${vehicleId}'`), vehicle);
+    }
+    await assert.rejects(sql(linked('00000000-0000-4000-8000-000000000039').replace("'Caddy'", "'20 T Truck'")), /vehicleType_check/);
     const linkedId = '00000000-0000-4000-8000-000000000010';
     assert.equal(await sql(linked(linkedId)), linkedId);
     assert.equal(await sql(linked(linkedId)), linkedId);
